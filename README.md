@@ -27,7 +27,7 @@ On Windows, VPN mode also needs the [Windows Packet Filter](https://github.com/w
 
 - System proxy mode changes the proxy setting of your computer. chori restores it when you disconnect or quit.
 - VPN mode sends the traffic of the whole device through chori while it is connected.
-- "Allow LAN" is on by default, so other devices on your network can use the proxy. You can turn it off in Settings.
+- "Allow LAN devices" is on by default, so other devices on your network can use the proxy. You can turn it off in Settings.
 - "Run at startup" is off until you turn it on.
 
 To remove chori on Windows, open Settings > Apps and uninstall it. On Android, uninstall it like any other app. On Linux, turn off "Run at startup" and delete the AppImage file.
