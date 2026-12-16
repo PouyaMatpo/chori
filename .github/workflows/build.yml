@@ -119,7 +119,20 @@ jobs:
           if (-not $version.StartsWith($env:VERSION)) { throw "Still on $version" }
           if (-not (Get-Process chori -ErrorAction SilentlyContinue)) { throw "App did not reopen" }
           if (-not (Test-Path "$dir\driver\*.msi")) { throw "Driver is missing" }
+          $key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E0D5C3B-4B0E-4C57-9D0B-2C1C7E1A9F42}_is1'
+          if (Test-Path "HKCU:\$key") { throw "Old per-user entry is still registered" }
+          $uninstaller = (Get-ItemProperty "HKLM:\$key").UninstallString.Trim('"')
+          if (-not (Test-Path $uninstaller)) { throw "Uninstaller is missing" }
           "Updated to $version and reopened"
+
+          Get-Process chori | Stop-Process -Force
+          $new = "$env:ProgramFiles\chori"
+          $setup = Start-Process dist\chori-windows.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$new`"" -PassThru
+          if (-not $setup.WaitForExit(90000)) { throw "Move hung" }
+          Start-Sleep 5
+          if (Test-Path "$dir\chori.exe") { throw "Old copy was left behind" }
+          if ((Get-Process chori).Path -ne "$new\chori.exe") { throw "App did not open from the new folder" }
+          "Moved to $new"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows

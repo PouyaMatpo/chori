@@ -8,11 +8,13 @@ AppName=chori
 AppVersion={#AppVersion}
 VersionInfoVersion={#AppVersion}
 AppPublisher=chori
-DefaultDirName={localappdata}\Programs\chori
-PrivilegesRequired=lowest
+DefaultDirName={autopf}\chori
+; The app itself needs admin, so ask once here instead of again at launch.
+PrivilegesRequired=admin
+UsedUserAreasWarning=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-DisableDirPage=yes
+DisableDirPage=no
 DisableProgramGroupPage=yes
 DisableReadyPage=yes
 CloseApplications=force
@@ -40,19 +42,36 @@ Name: "{userdesktop}\chori"; Filename: "{app}\chori.exe"; Check: not WizardSilen
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "ChoriConnect"; Flags: uninsdeletevalue
 
+[UninstallDelete]
+Type: files; Name: "{userdesktop}\chori.lnk"
+
 [Run]
 Filename: "{app}\chori.exe"; Flags: nowait shellexec
 
 [UninstallRun]
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ChoriConnectStartup /F"; Flags: runhidden; RunOnceId: "startup"
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM chori.exe"; Flags: runhidden; RunOnceId: "stop"
 
 [Code]
+const
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E0D5C3B-4B0E-4C57-9D0B-2C1C7E1A9F42}_is1';
+
 var
   Installed: Boolean;
 
+{ Versions up to 1.0.2 were registered per user. }
+function Registered(const Name: String): String;
+begin
+  Result := '';
+  if not RegQueryStringValue(HKCU, UninstallKey, Name, Result) then
+    RegQueryStringValue(HKLM, UninstallKey, Name, Result);
+  Result := RemoveQuotes(Result);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  I: Integer;
+  I, Code: Integer;
+  OldDir, OldUninstaller: String;
 begin
   Result := '';
   if WizardSilent then
@@ -62,10 +81,35 @@ begin
         break;
       Sleep(200);
     end;
+
+  { Installing to another folder moves the app instead of leaving two copies. }
+  OldDir := RemoveBackslash(Registered('InstallLocation'));
+  OldUninstaller := Registered('UninstallString');
+  if (OldDir <> '') and (CompareText(OldDir, RemoveBackslash(WizardDirValue)) <> 0) and FileExists(OldUninstaller) then
+    Exec(OldUninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+procedure RemovePerUserEntry;
+var
+  OldExe, NewExe: String;
+begin
+  if not RegQueryStringValue(HKCU, UninstallKey, 'UninstallString', OldExe) then
+    exit;
+  OldExe := RemoveQuotes(OldExe);
+  RegQueryStringValue(HKLM, UninstallKey, 'UninstallString', NewExe);
+  if (NewExe <> '') and (CompareText(OldExe, RemoveQuotes(NewExe)) <> 0) then
+  begin
+    DeleteFile(OldExe);
+    DeleteFile(ChangeFileExt(OldExe, '.dat'));
+    DeleteFile(ChangeFileExt(OldExe, '.msg'));
+  end;
+  RegDeleteKeyIncludingSubkeys(HKCU, UninstallKey);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if CurStep = ssPostInstall then
+    RemovePerUserEntry;
   if CurStep = ssDone then
     Installed := True;
 end;

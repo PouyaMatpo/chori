@@ -17,6 +17,7 @@ constexpr UINT kTrayIconId = 1;
 constexpr UINT kTrayIconCallbackMessage = WM_APP + 100;
 constexpr UINT_PTR kQuitFallbackTimerId = 2001;
 constexpr UINT_PTR kSaveWindowStateTimerId = 2002;
+constexpr UINT_PTR kPromoteTrayTimerId = 2003;
 constexpr UINT kSaveWindowStateDebounceMs = 300;
 
 constexpr UINT kCmdShowWindow = 1001;
@@ -83,6 +84,58 @@ std::wstring GetCurrentExePath() {
     }
     buf.resize(buf.size() * 2);
   }
+}
+
+enum class TrayPromotion { kNotListed, kAlreadySet, kPromoted };
+
+// Windows 11 hides new tray icons in the overflow menu. Shows ours once, and
+// leaves it alone when the user has already chosen.
+TrayPromotion PromoteTrayIcon() {
+  std::wstring exe = GetCurrentExePath();
+  HKEY root = nullptr;
+  if (exe.empty() ||
+      ::RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\NotifyIconSettings",
+                      0, KEY_READ, &root) != ERROR_SUCCESS) {
+    return TrayPromotion::kNotListed;
+  }
+  TrayPromotion result = TrayPromotion::kNotListed;
+  wchar_t name[256];
+  for (DWORD i = 0; result == TrayPromotion::kNotListed; ++i) {
+    DWORD name_len = 256;
+    if (::RegEnumKeyExW(root, i, name, &name_len, nullptr, nullptr, nullptr,
+                        nullptr) != ERROR_SUCCESS) {
+      break;
+    }
+    wchar_t path[1024];
+    DWORD path_size = sizeof(path);
+    if (::RegGetValueW(root, name, L"ExecutablePath", RRF_RT_REG_SZ, nullptr,
+                       path, &path_size) != ERROR_SUCCESS) {
+      continue;
+    }
+    // Known folders are stored as "{GUID}\\chori\\chori.exe".
+    std::wstring listed = path;
+    if (!listed.empty() && listed[0] == L'{') {
+      const size_t end = listed.find(L'}');
+      listed = end == std::wstring::npos ? L"" : listed.substr(end + 1);
+    }
+    if (listed.empty() || listed.size() > exe.size() ||
+        ::_wcsicmp(exe.c_str() + exe.size() - listed.size(),
+                   listed.c_str()) != 0) {
+      continue;
+    }
+    if (::RegGetValueW(root, name, L"IsPromoted", RRF_RT_REG_DWORD, nullptr,
+                       nullptr, nullptr) == ERROR_SUCCESS) {
+      result = TrayPromotion::kAlreadySet;
+      break;
+    }
+    const DWORD promoted = 1;
+    result = ::RegSetKeyValueW(root, name, L"IsPromoted", REG_DWORD, &promoted,
+                               sizeof(promoted)) == ERROR_SUCCESS
+                 ? TrayPromotion::kPromoted
+                 : TrayPromotion::kAlreadySet;
+  }
+  ::RegCloseKey(root);
+  return result;
 }
 
 void DeleteStartupApprovedOverride() {
@@ -160,6 +213,7 @@ bool FlutterWindow::OnCreate() {
                                    MSGFLT_ALLOW, nullptr);
   }
   AddTrayIcon();
+  ::SetTimer(GetHandle(), kPromoteTrayTimerId, 1000, nullptr);
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -181,6 +235,7 @@ void FlutterWindow::OnDestroy() {
   if (hwnd) {
     ::KillTimer(hwnd, kQuitFallbackTimerId);
     ::KillTimer(hwnd, kSaveWindowStateTimerId);
+    ::KillTimer(hwnd, kPromoteTrayTimerId);
     if (placement_tracking_ready_) {
       if (window_state_dirty_) {
         SaveWindowStateNow();
@@ -843,6 +898,19 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       if (wparam == kSaveWindowStateTimerId) {
         ::KillTimer(hwnd, kSaveWindowStateTimerId);
         SaveWindowStateNow();
+        return 0;
+      }
+      if (wparam == kPromoteTrayTimerId) {
+        // Explorer lists a new icon a moment after it is added.
+        const TrayPromotion result = PromoteTrayIcon();
+        if (result != TrayPromotion::kNotListed || ++promote_attempts_ >= 10) {
+          ::KillTimer(hwnd, kPromoteTrayTimerId);
+        }
+        if (result == TrayPromotion::kPromoted && tray_added_) {
+          RemoveTrayIcon();
+          AddTrayIcon();
+          UpdateTrayTooltip();
+        }
         return 0;
       }
       break;

@@ -528,6 +528,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   ({bool isCdn, bool isFragment, ProxyChainItem item})?
+  _fastestTargetForRouteMode() {
+    final item = switch (_routeMode) {
+      RouteMode.auto => null,
+      RouteMode.cdn => _fastestAvailableCdn(),
+      RouteMode.fragment => _fastestAvailableFragment(),
+      RouteMode.bridge => _fastestAvailableBridge(),
+    };
+    if (_routeMode == RouteMode.auto) return _fastestOverallTarget();
+    if (item == null) return null;
+    return (
+      isCdn: _routeMode == RouteMode.cdn,
+      isFragment: _routeMode == RouteMode.fragment,
+      item: item,
+    );
+  }
+
+  /// A route above this is worth connecting to before the scan ends: 1 MB/s,
+  /// or half the direct speed on slower lines. Zero when direct is blocked.
+  int get _goodRouteSpeed =>
+      math.max(0, math.min(_directSpeed.speedBytesPerSec ~/ 2, 1024 * 1024));
+
+  ({bool isCdn, bool isFragment, ProxyChainItem item})?
   _targetForActiveStatus() {
     if (!_status.connected || _status.activeChainId.isEmpty) return null;
     final activeId = _status.activeChainId;
@@ -993,7 +1015,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 item: item,
               );
             }
-          } else if (!_status.connected &&
+          } else if (!(_status.connected && _activeStatusIsCdn) &&
               (_selectedCdn == null || !_isCdnSaved(_selectedCdn!.hop.id))) {
             _selectedCdn = _cdnItems.first;
           } else {
@@ -1109,7 +1131,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 item: item,
               );
             }
-          } else if (!_status.connected &&
+          } else if (!(_status.connected && _activeStatusIsFragment) &&
               (_selectedFragment == null ||
                   !_isFragmentSaved(_selectedFragment!.hop.id))) {
             _selectedFragment = _fragmentItems.first;
@@ -1748,51 +1770,53 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  void _clearCdn() {
-    setState(() {
-      _cdnItems.clear();
-      _invalidateCdnCaches();
-      _cdnProgress = const ScanProgress();
-      _cdnProgressNotifier.value = _cdnProgress;
-      if (!_status.connected &&
-          _selectedCdn != null &&
-          !_isCdnSaved(_selectedCdn!.hop.id)) {
-        _selectedCdn = _savedCdnItems.isNotEmpty ? _savedCdnItems.first : null;
-      }
-    });
-    _persistState();
-  }
+  void _clearCdn() => _clearScanned(cdn: true);
+  void _clearFragment() => _clearScanned(fragment: true);
+  void _clearBridges() => _clearScanned(bridge: true);
 
-  void _clearFragment() {
+  /// Pinned routes survive. If the connected route is cleared, disconnects.
+  void _clearScanned({
+    bool cdn = false,
+    bool fragment = false,
+    bool bridge = false,
+  }) {
+    final activeId = _status.activeChainId;
+    final bool activeCleared =
+        _status.connected &&
+        (_activeStatusIsFragment
+            ? fragment && !_isFragmentSaved(activeId)
+            : _activeStatusIsCdn
+            ? cdn && !_isCdnSaved(activeId)
+            : bridge && !_isChainSaved(activeId));
     setState(() {
-      _fragmentItems.clear();
-      _invalidateFragCaches();
-      _fragmentProgress = const ScanProgress();
-      _fragmentProgressNotifier.value = _fragmentProgress;
-      if (!_status.connected &&
-          _selectedFragment != null &&
-          !_isFragmentSaved(_selectedFragment!.hop.id)) {
-        _selectedFragment = _savedFragmentItems.isNotEmpty
-            ? _savedFragmentItems.first
-            : null;
+      if (cdn) {
+        _cdnItems.clear();
+        _cdnProgress = const ScanProgress();
+        _cdnProgressNotifier.value = _cdnProgress;
+        if (!_isCdnSaved(_selectedCdn?.hop.id ?? '')) {
+          _selectedCdn = _savedCdnItems.firstOrNull;
+        }
       }
+      if (fragment) {
+        _fragmentItems.clear();
+        _fragmentProgress = const ScanProgress();
+        _fragmentProgressNotifier.value = _fragmentProgress;
+        if (!_isFragmentSaved(_selectedFragment?.hop.id ?? '')) {
+          _selectedFragment = _savedFragmentItems.firstOrNull;
+        }
+      }
+      if (bridge) {
+        _chains.clear();
+        _progress = ScanProgress(mainConfigRemark: _progress.mainConfigRemark);
+        _progressNotifier.value = _progress;
+        if (!_isChainSaved(_selectedChain?.hop.id ?? '')) {
+          _selectedChain = _savedChains.firstOrNull;
+        }
+      }
+      _invalidateAllListCaches();
     });
     _persistState();
-  }
-
-  void _clearBridges() {
-    setState(() {
-      _chains.clear();
-      _invalidateBridgeCaches();
-      _progress = ScanProgress(mainConfigRemark: _progress.mainConfigRemark);
-      _progressNotifier.value = _progress;
-      if (!_status.connected &&
-          _selectedChain != null &&
-          !_isChainSaved(_selectedChain!.hop.id)) {
-        _selectedChain = _savedChains.isNotEmpty ? _savedChains.first : null;
-      }
-    });
-    _persistState();
+    if (activeCleared) unawaited(_disconnect());
   }
 
   void _clearSaved() {
@@ -1824,36 +1848,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   void _clearAll() {
-    setState(() {
-      _directSpeed = const DirectSpeedStatus();
-      _cdnItems.clear();
-      _cdnProgress = const ScanProgress();
-      _cdnProgressNotifier.value = _cdnProgress;
-      _fragmentItems.clear();
-      _fragmentProgress = const ScanProgress();
-      _fragmentProgressNotifier.value = _fragmentProgress;
-      _chains.clear();
-      _invalidateAllListCaches();
-      _progress = ScanProgress(mainConfigRemark: _progress.mainConfigRemark);
-      _progressNotifier.value = _progress;
-      if (!_status.connected) {
-        if (_selectedCdn != null && !_isCdnSaved(_selectedCdn!.hop.id)) {
-          _selectedCdn = _savedCdnItems.isNotEmpty
-              ? _savedCdnItems.first
-              : null;
-        }
-        if (_selectedFragment != null &&
-            !_isFragmentSaved(_selectedFragment!.hop.id)) {
-          _selectedFragment = _savedFragmentItems.isNotEmpty
-              ? _savedFragmentItems.first
-              : null;
-        }
-        if (_selectedChain != null && !_isChainSaved(_selectedChain!.hop.id)) {
-          _selectedChain = _savedChains.isNotEmpty ? _savedChains.first : null;
-        }
-      }
-    });
-    _persistState();
+    _directSpeed = const DirectSpeedStatus();
+    _clearScanned(cdn: true, fragment: true, bridge: true);
   }
 
   Future<void> _startFullScan({bool autoConnect = false}) async {
@@ -1899,21 +1895,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   void _maybeAutoConnectOrSwitchDuringScan() {
     if (!mounted || _disposed) return;
-    if (_routeMode != RouteMode.auto) return;
     if (!_anyRouteScanRunning) return;
+    if (_routeMode != RouteMode.auto && _status.connected) return;
 
-    final fastest = _fastestOverallTarget();
+    final fastest = _fastestTargetForRouteMode();
     if (fastest == null || fastest.item.speedBytesPerSec <= 0) return;
 
     if (!_status.connected) {
       if (!_autoConnectAfterFullScan) return;
-      final int userDirectSpeed = _directSpeed.speedBytesPerSec;
-      // No direct speed means the open internet is blocked, so any working
-      // route is better than waiting for the rest of the scan.
-      if (userDirectSpeed > 0 &&
-          fastest.item.speedBytesPerSec <= userDirectSpeed) {
-        return;
-      }
+      if (fastest.item.speedBytesPerSec <= _goodRouteSpeed) return;
       if (_connectInFlight &&
           fastest.item.speedBytesPerSec <= _inFlightTargetSpeed) {
         return;
@@ -2531,43 +2521,47 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
   }
 
+  Future<void> _disconnect() async {
+    _connectEpoch++;
+    _autoConnectAfterFullScan = false;
+    _pendingConnectChain = null;
+    _pendingConnectMode = null;
+    _pendingConnectDirect = false;
+    setState(() {
+      _busyConnecting = true;
+      _clearConnectErrorLocked();
+    });
+    _routingUiTick.value++;
+    _syncTrayState();
+    try {
+      if (Platform.isAndroid && _status.mode != TunnelMode.localProxy) {
+        await _launcher.disconnectAndroidVpn();
+      }
+      final st = await _client!.disconnect();
+      if (!mounted) return;
+      _statusNotifier.value = st;
+      setState(() {
+        _status = st;
+        _activeConnectedTarget = null;
+        _wasConnected = false;
+        _busyConnecting = false;
+      });
+      _persistState();
+      _syncTrayState();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busyConnecting = false;
+        _connectError = e.toString();
+      });
+      _syncTrayState();
+    }
+  }
+
   Future<void> _toggleConnect() async {
     if (_client == null) return;
     if (_status.connected) {
-      _connectEpoch++;
-      _autoConnectAfterFullScan = false;
-      _pendingConnectChain = null;
-      _pendingConnectMode = null;
-      _pendingConnectDirect = false;
-      setState(() {
-        _busyConnecting = true;
-        _clearConnectErrorLocked();
-      });
-      _routingUiTick.value++;
-      _syncTrayState();
-      try {
-        if (Platform.isAndroid && _status.mode != TunnelMode.localProxy) {
-          await _launcher.disconnectAndroidVpn();
-        }
-        final st = await _client!.disconnect();
-        if (!mounted) return;
-        _statusNotifier.value = st;
-        setState(() {
-          _status = st;
-          _activeConnectedTarget = null;
-          _wasConnected = false;
-          _busyConnecting = false;
-        });
-        _persistState();
-        _syncTrayState();
-      } catch (e) {
-        if (!mounted) return;
-        setState(() {
-          _busyConnecting = false;
-          _connectError = e.toString();
-        });
-        _syncTrayState();
-      }
+      await _disconnect();
     } else if (_progress.running ||
         _cdnProgress.running ||
         _fragmentProgress.running ||

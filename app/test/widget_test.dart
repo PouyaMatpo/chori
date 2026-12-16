@@ -3497,9 +3497,19 @@ void main() {
             () => Future<void>.delayed(const Duration(milliseconds: 25)),
           );
           await tester.pump();
-          if (find.text('Connected').evaluate().isNotEmpty) break;
+          if (scanOrder.contains('bridges') &&
+              find.text('Connected').evaluate().isNotEmpty) {
+            break;
+          }
         }
 
+        // The scan keeps running after connecting, let it finish.
+        for (int i = 0; i < 10; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump(const Duration(milliseconds: 25));
+        }
         expect(scanOrder, ['speedtest', 'cdn', 'fragment', 'bridges']);
         expect(connectPayload, isNotNull);
         expect(connectPayload?['chainId'], 'cdn-cf-cdn1.test');
@@ -5594,6 +5604,7 @@ void main() {
             },
             '/api/speedtest/start' => {'running': true},
             '/api/cdn-scan/start' => {'phase': 'real_ping', 'running': true},
+            '/api/disconnect' => {'connected': false, 'platform': 'windows'},
             _ => null,
           };
           if (path == '/api/connect') {
@@ -5679,6 +5690,20 @@ void main() {
         expect(connectedIds, ['cdn-only']);
         expect(find.text('Connected'), findsOneWidget);
 
+        // Clearing the list also drops the connected route.
+        await send('cdn_progress', {'phase': 'stopped', 'running': false});
+        await pumpUntil(() => false);
+        tester
+            .widget<ChainListPanel>(
+              find.byType(ChainListPanel, skipOffstage: false),
+            )
+            .onClearAll!();
+        await pumpUntil(
+          () => find.text('Scan and Connect').evaluate().isNotEmpty,
+        );
+        expect(paths, contains('/api/disconnect'));
+        expect(find.text('Scan and Connect'), findsOneWidget);
+
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.runAsync(() async {
           client.dispose();
@@ -5689,7 +5714,7 @@ void main() {
   );
 
   testWidgets(
-    'ChoriConnectApp Auto mode connects mid-scan when speed beats user internet speed, continues scan, and hot-swaps on the fly without disconnecting',
+    'ChoriConnectApp Auto mode connects mid-scan to a good route slower than direct, continues scan, and hot-swaps on the fly without disconnecting',
     (WidgetTester tester) async {
       await HttpOverrides.runWithHttpOverrides(() async {
         final server = await tester.runAsync(
@@ -5718,7 +5743,7 @@ void main() {
           },
           'hopDelayMs': 90,
           'chainDelayMs': 90,
-          'speedBytesPerSec': 1048576, // 1 MB/s (< 2 MB/s direct)
+          'speedBytesPerSec': 1048576, // 1 MB/s (not above half of direct)
           'testedAt': 1,
         };
         const fastCdn = {
@@ -5735,7 +5760,7 @@ void main() {
           },
           'hopDelayMs': 60,
           'chainDelayMs': 60,
-          'speedBytesPerSec': 3145728, // 3 MB/s (> 2 MB/s direct)
+          'speedBytesPerSec': 1572864, // 1.5 MB/s (> half of 2 MB/s direct)
           'testedAt': 2,
         };
         const midFrag = {
@@ -5753,7 +5778,7 @@ void main() {
           },
           'hopDelayMs': 70,
           'chainDelayMs': 70,
-          'speedBytesPerSec': 2621440, // 2.5 MB/s (< 3 MB/s current)
+          'speedBytesPerSec': 1310720, // 1.25 MB/s (< 1.5 MB/s current)
           'testedAt': 3,
         };
         const fasterBridge = {
@@ -5770,7 +5795,7 @@ void main() {
           },
           'hopDelayMs': 50,
           'chainDelayMs': 110,
-          'speedBytesPerSec': 6291456, // 6 MB/s (> 3 MB/s current)
+          'speedBytesPerSec': 6291456, // 6 MB/s (> 1.5 MB/s current)
           'testedAt': 4,
         };
 
@@ -5954,7 +5979,7 @@ void main() {
         }
         expect(scanOrder, ['speedtest', 'cdn']);
 
-        // First CDN (1 MB/s < 2 MB/s direct) must NOT trigger connect
+        // First CDN (1 MB/s, not above half of direct) must NOT trigger connect
         await tester.runAsync(() async {
           sseResp!.write(
             'data: ${jsonEncode({
@@ -5971,7 +5996,7 @@ void main() {
         }
         expect(connectedIds, isEmpty);
 
-        // Second CDN (3 MB/s > 2 MB/s direct) connects IMMEDIATELY while CDN scan is still running
+        // Second CDN (1.5 MB/s, slower than direct but good) connects IMMEDIATELY while CDN scan is still running
         await tester.runAsync(() async {
           sseResp!.write(
             'data: ${jsonEncode({
@@ -6018,7 +6043,7 @@ void main() {
         }
         expect(scanOrder, ['speedtest', 'cdn', 'fragment']);
 
-        // Fragment (2.5 MB/s < 3 MB/s current) must NOT switch
+        // Fragment (1.25 MB/s < 1.5 MB/s current) must NOT switch
         await tester.runAsync(() async {
           sseResp!.write(
             'data: ${jsonEncode({
@@ -6043,7 +6068,7 @@ void main() {
         expect(scanOrder, ['speedtest', 'cdn', 'fragment', 'bridges']);
         expect(connectedIds, ['cdn-fast']);
 
-        // Bridge scan finds faster bridge (6 MB/s > 3 MB/s) DURING scan -> hot-swaps on the fly!
+        // Bridge scan finds faster bridge (6 MB/s > 1.5 MB/s) DURING scan -> hot-swaps on the fly!
         await tester.runAsync(() async {
           sseResp!.write(
             'data: ${jsonEncode({'type': 'chain_found', 'payload': fasterBridge})}\n\n',

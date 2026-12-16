@@ -68,6 +68,7 @@ class FlutterWindow : public Win32Window {
   UINT taskbar_created_msg_ = 0;
   UINT activate_instance_msg_ = 0;
   bool tray_added_ = false;
+  int promote_attempts_ = 0;
   bool minimize_to_tray_ = true;
   bool tunnel_busy_ = false;
   bool connected_ = false;
