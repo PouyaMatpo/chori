@@ -28,6 +28,11 @@ android {
         versionName = flutter.versionName
     }
 
+    // Compressed native libraries make the download much smaller.
+    packaging {
+        jniLibs.useLegacyPackaging = true
+    }
+
     signingConfigs {
         if (!keyProps.isEmpty) {
             create("release") {
