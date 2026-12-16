@@ -10,7 +10,9 @@ mkdir -p "$LIBS_DIR"
 
 echo "==> Building gomobile AAR (chori_core.aar) for Android..."
 cd "$CORE_DIR"
-go tool gomobile bind -target=android/arm64,android/arm,android/amd64 -androidapi 24 -trimpath -ldflags="-s -w" -o "$LIBS_DIR/chori_core.aar" ./mobile
+GOBIN="$CORE_DIR/build/tools" go install golang.org/x/mobile/cmd/gobind golang.org/x/mobile/cmd/gomobile
+export PATH="$CORE_DIR/build/tools:$PATH"
+gomobile bind -target=android/arm64,android/arm,android/amd64 -androidapi 24 -trimpath -ldflags="-s -w" -o "$LIBS_DIR/chori_core.aar" ./mobile
 
 echo "==> Building Flutter Android APK..."
 cd "$APP_DIR"
