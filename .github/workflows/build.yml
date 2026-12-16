@@ -219,4 +219,4 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --title "$VERSION" --notes ""
+        run: gh release create "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --title "$VERSION" --notes "VPN and proxy client for Windows, Linux and Android. [Code signing policy](https://github.com/$GITHUB_REPOSITORY#code-signing-policy)"
