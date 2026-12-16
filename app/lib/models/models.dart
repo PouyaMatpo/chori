@@ -1,6 +1,9 @@
 /// Set at build time from private/build.json.
 const String kDefaultSourceUrl = String.fromEnvironment('CHORI_SOURCE_URL');
 
+/// Enabled by local dev build scripts (not CI production builds).
+const bool kIsDevBuild = bool.fromEnvironment('CHORI_DEV');
+
 /// Preset names, not links. ActiveConfigs.resolve turns them into real links.
 const String kCloudflareMainConfigUri = 'preset:cloudflare';
 const String kFastlyMainConfigUri = 'preset:fastly';
@@ -368,9 +371,40 @@ class ScanProgress {
   final bool running;
   final String mainConfigRemark;
 
-  /// Progress count for the current scan: TCP probe count for bridges,
-  /// or real-ping count for scanners without a TCP stage (CDN, Fragment, saved).
-  int get testedCount => tcpChecked > 0 ? tcpChecked : pingChecked;
+  /// True once the bridge TCP pre-filter pass has checked every unique config.
+  bool get pastTcpPrefilter => totalUnique > 0 && tcpChecked >= totalUnique;
+
+  /// Progress count for the active stage of the current scan.
+  int get testedCount {
+    if (tcpChecked > 0) {
+      if (!pastTcpPrefilter) return tcpChecked;
+      if (phase == 'real_ping' && tcpAlive > 0) return pingChecked;
+      if (phase == 'chain_test' && pingHealthy > 0) return chainChecked;
+      if (phase == 'speed_test') {
+        if (chainHealthy > 0) return speedChecked;
+        if (pingHealthy > 0) return chainChecked;
+      }
+      return tcpChecked;
+    }
+    if (phase == 'speed_test' && pingHealthy > 0) return speedChecked;
+    return pingChecked;
+  }
+
+  /// Total items for the active stage corresponding to [testedCount].
+  int get testedTotal {
+    if (tcpChecked > 0) {
+      if (!pastTcpPrefilter) return totalUnique;
+      if (phase == 'real_ping' && tcpAlive > 0) return tcpAlive;
+      if (phase == 'chain_test' && pingHealthy > 0) return pingHealthy;
+      if (phase == 'speed_test') {
+        if (chainHealthy > 0) return chainHealthy;
+        if (pingHealthy > 0) return pingHealthy;
+      }
+      return totalUnique;
+    }
+    if (phase == 'speed_test' && pingHealthy > 0) return pingHealthy;
+    return totalUnique;
+  }
 
   factory ScanProgress.fromJson(Map<String, dynamic> json) {
     return ScanProgress(

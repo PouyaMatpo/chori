@@ -43,7 +43,7 @@ if (-not $SwapOnly) {
     Push-Location $AppDir
     flutter pub get
     if ($LASTEXITCODE -ne 0) { throw "flutter pub get failed" }
-    flutter build windows --release --no-tree-shake-icons "--dart-define-from-file=$Root\private\build.json"
+    flutter build windows --release --no-tree-shake-icons "--dart-define-from-file=$Root\private\build.json" --dart-define=CHORI_DEV=true
     if ($LASTEXITCODE -ne 0) { throw "flutter build windows failed" }
     Pop-Location
 

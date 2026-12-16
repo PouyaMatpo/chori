@@ -1046,6 +1046,15 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
         expect(find.text('Save Settings'), findsNothing);
         expect(find.text('Reset to defaults'), findsOneWidget);
+        expect(find.byKey(const ValueKey('settings_app_version')), findsOneWidget);
+        expect(
+          tester.getRect(find.byKey(const ValueKey('settings_app_version'))).top,
+          greaterThan(
+            tester
+                .getRect(find.byKey(const ValueKey('reset_default_settings_button')))
+                .bottom,
+          ),
+        );
 
         // Switch back to center Connect tab: active bridge stays displayed during scan
         await tester.tap(find.byKey(const ValueKey('nav_connect')));
@@ -2716,7 +2725,7 @@ void main() {
       expect(tester.widget<TextField>(speedWorkersField).controller?.text, '1');
       expect(
         tester.widget<TextField>(speedTimeoutField).controller?.text,
-        '5000',
+        '10000',
       );
 
       await tester.ensureVisible(speedWorkersField);
@@ -2738,7 +2747,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(saved!.speedWorkers, 1);
-      expect(saved!.speedTimeoutMs, 5000);
+      expect(saved!.speedTimeoutMs, 10000);
     },
   );
 
@@ -3076,6 +3085,110 @@ void main() {
 
       expect(find.text('Scanning bridges · 60 of 100'), findsOneWidget);
       expect(bar().value, closeTo(0.6, 0.001));
+    },
+  );
+
+  testWidgets(
+    'Bridge scan advances progress past TCP prefilter into real_ping, chain_test, and speed_test',
+    (WidgetTester tester) async {
+      final notifier = ValueNotifier<ScanProgress>(
+        const ScanProgress(
+          phase: 'real_ping',
+          running: true,
+          totalUnique: 10732,
+          tcpChecked: 10732,
+          tcpAlive: 4878,
+          pingChecked: 1240,
+          pingHealthy: 200,
+        ),
+      );
+      addTearDown(notifier.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ChoriTheme.build(Brightness.dark),
+          home: Scaffold(
+            body: Column(
+              children: [
+                Expanded(
+                  child: ChainListPanel(
+                    chains: const [],
+                    progress: notifier.value,
+                    progressListenable: notifier,
+                    selectedChain: null,
+                    activeChainId: '',
+                    sortMode: ChainSortMode.fastest,
+                    onSortChanged: (_) {},
+                    onSelectChain: (_) {},
+                    onStartScan: () {},
+                    onOpenImport: () {},
+                  ),
+                ),
+                Expanded(
+                  child: ConnectionDeck(
+                    status: const EngineStatus(),
+                    progress: notifier.value,
+                    progressListenable: notifier,
+                    selectedChain: null,
+                    selectedMode: TunnelMode.localProxy,
+                    busyConnecting: false,
+                    connectError: '',
+                    onModeChanged: (_) {},
+                    onToggleConnect: () {},
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      LinearProgressIndicator bar() => tester.widget<LinearProgressIndicator>(
+        find.descendant(
+          of: find.byKey(const ValueKey('routes_scan_status')),
+          matching: find.byType(LinearProgressIndicator),
+        ),
+      );
+
+      expect(find.text('Testing bridges · 1,240 of 4,878'), findsOneWidget);
+      expect(find.text('1,240 of 4,878 tested'), findsOneWidget);
+      expect(bar().value, closeTo(1240 / 4878, 0.001));
+
+      notifier.value = const ScanProgress(
+        phase: 'chain_test',
+        running: true,
+        totalUnique: 10732,
+        tcpChecked: 10732,
+        tcpAlive: 4878,
+        pingChecked: 4878,
+        pingHealthy: 466,
+        chainChecked: 120,
+        chainHealthy: 12,
+      );
+      await tester.pump();
+
+      expect(find.text('Testing chains · 120 of 466'), findsOneWidget);
+      expect(find.text('120 of 466 tested'), findsOneWidget);
+      expect(bar().value, closeTo(120 / 466, 0.001));
+
+      notifier.value = const ScanProgress(
+        phase: 'speed_test',
+        running: true,
+        totalUnique: 10732,
+        tcpChecked: 10732,
+        tcpAlive: 4878,
+        pingChecked: 4878,
+        pingHealthy: 466,
+        chainChecked: 466,
+        chainHealthy: 12,
+        speedChecked: 3,
+      );
+      await tester.pump();
+
+      expect(find.text('Speedtesting bridges · 3 of 12'), findsOneWidget);
+      expect(find.text('3 of 12 tested'), findsOneWidget);
+      expect(bar().value, closeTo(3 / 12, 0.001));
     },
   );
 
@@ -6176,6 +6289,52 @@ void main() {
         expect(g, closeTo(0x4D, 3));
         expect(b, closeTo(0x3F, 3));
       }
+    },
+  );
+
+  testWidgets(
+    'DesktopTrayService sends setDevMode and isDev flag over method channel',
+    (WidgetTester tester) async {
+      final calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(DesktopTrayService.channel, (call) async {
+            calls.add(call);
+            return null;
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(DesktopTrayService.channel, null);
+      });
+
+      await DesktopTrayService.instance.removeTrayIcon();
+      await DesktopTrayService.instance.setDevMode(true);
+      await DesktopTrayService.instance.syncState(
+        tunnelMode: TunnelMode.localProxy,
+        busyConnecting: false,
+        closeBehavior: CloseButtonBehavior.minimizeToTray,
+        connected: false,
+        isDev: true,
+      );
+
+      if (Platform.isWindows) {
+        expect(
+          calls.any(
+            (c) =>
+                c.method == 'setDevMode' &&
+                (c.arguments as Map)['isDev'] == true,
+          ),
+          isTrue,
+        );
+        expect(
+          calls.any(
+            (c) =>
+                c.method == 'syncState' &&
+                (c.arguments as Map)['isDev'] == true,
+          ),
+          isTrue,
+        );
+      }
+      await DesktopTrayService.instance.removeTrayIcon();
     },
   );
 }

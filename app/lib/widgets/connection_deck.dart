@@ -236,10 +236,11 @@ class ConnectionDeck extends StatelessWidget {
     } else if (isScanningAny) {
       Widget buildScanCount() {
         final running = _runningProgressFromValues();
+        final int total = running?.testedTotal ?? 0;
         return Text(
-          running == null || running.totalUnique <= 0
+          running == null || total <= 0
               ? 'Fetching configs'
-              : '${_groupDigits(running.testedCount)} of ${_groupDigits(running.totalUnique)} tested',
+              : '${_groupDigits(running.testedCount)} of ${_groupDigits(total)} tested',
           key: const ValueKey('connect_scan_count'),
           style: subStyle.copyWith(color: p.mutedInk),
         );

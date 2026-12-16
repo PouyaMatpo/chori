@@ -22,20 +22,35 @@ import (
 const (
 	// DefaultRealPingURL matches v2rayN's default Real Delay endpoint.
 	DefaultRealPingURL = "http://www.gstatic.com/generate_204"
-	// DefaultSpeedTestURL uses Cloudflare's 5 MB speedtest endpoint to avoid
-	// triggering Cloudflare's 25 MB / 10 MB per-IP 429 rate-limit bucket during scans.
-	DefaultSpeedTestURL = "https://speed.cloudflare.com/__down?bytes=5000000"
+	// FallbackRealPingURL is used when DefaultRealPingURL fails or times out
+	// (e.g., an exit server routes or drops Google domains while Cloudflare works).
+	FallbackRealPingURL = "http://cp.cloudflare.com/generate_204"
+	// DefaultSpeedTestURL uses Cloudflare's 10 MB speedtest endpoint.
+	DefaultSpeedTestURL = "https://speed.cloudflare.com/__down?bytes=10000000"
 )
+
+var defaultRealPingMirrors = []string{
+	DefaultRealPingURL,
+	FallbackRealPingURL,
+}
 
 var defaultSpeedTestMirrors = []string{
 	DefaultSpeedTestURL,
 	"https://cachefly.cachefly.net/10mb.test",
 	"https://proof.ovh.net/files/10Mb.dat",
 	"https://fra-de-ping.vultr.com/vultr.com.100MB.bin",
-	"https://speed.cloudflare.com/__down?bytes=2500000",
+	"https://speed.cloudflare.com/__down?bytes=5000000",
 	"https://lax-ca-us-ping.vultr.com/vultr.com.100MB.bin",
 	"https://nbg1-speed.hetzner.com/100MB.bin",
 	"https://fsn1-speed.hetzner.com/100MB.bin",
+}
+
+type probeHTTPStatusError struct {
+	StatusCode int
+}
+
+func (e *probeHTTPStatusError) Error() string {
+	return fmt.Sprintf("unexpected probe status %d", e.StatusCode)
 }
 
 type speedHTTPStatusError struct {
@@ -62,10 +77,12 @@ type Prober struct {
 	inst            *core.Instance
 	ohm             outbound.Manager
 	registryID      uint64
-	completed       atomic.Uint64
-	recycling       atomic.Bool
-	testURL         string
-	speedTestURLs   []string
+	completed         atomic.Uint64
+	recycling         atomic.Bool
+	testURLs          []string
+	testURLIdx        atomic.Uint32
+	fallbackOnTimeout atomic.Bool
+	speedTestURLs     []string
 	speedURLIdx     atomic.Uint32
 	recycleN        uint64
 	sharedTransport *http.Transport
@@ -80,8 +97,11 @@ func NewProber(testURL string) (*Prober, error) {
 
 // NewProberWithURLs starts an in-memory Prober configured with custom ping and speedtest URLs.
 func NewProberWithURLs(testURL, speedTestURL string) (*Prober, error) {
-	if strings.TrimSpace(testURL) == "" {
-		testURL = DefaultRealPingURL
+	var testURLs []string
+	if trimmed := strings.TrimSpace(testURL); trimmed != "" {
+		testURLs = []string{trimmed}
+	} else {
+		testURLs = append([]string(nil), defaultRealPingMirrors...)
 	}
 	var speedURLs []string
 	if trimmed := strings.TrimSpace(speedTestURL); trimmed != "" {
@@ -91,7 +111,7 @@ func NewProberWithURLs(testURL, speedTestURL string) (*Prober, error) {
 	}
 	transport := newSharedTaggedTransport()
 	p := &Prober{
-		testURL:         testURL,
+		testURLs:        testURLs,
 		speedTestURLs:   speedURLs,
 		recycleN:        250,
 		sharedTransport: transport,
@@ -299,7 +319,14 @@ func (p *Prober) MeasureRealDelay(ctx context.Context, ob *conf.OutboundDetourCo
 	}
 	defer removeAndCloseHandler(ohm, tag)
 
-	return p.httpProbeViaTag(ctx, inst, tag, timeout)
+	return p.httpProbeViaTag(ctx, inst, tag, timeout, p.fallbackOnTimeout.Load())
+}
+
+// SetFallbackOnTimeout controls whether single-hop MeasureRealDelay retries the
+// fallback probe URL (e.g. Cloudflare) on request timeouts in addition to HTTP
+// status errors. Chain probes always allow fallback on timeout.
+func (p *Prober) SetFallbackOnTimeout(enabled bool) {
+	p.fallbackOnTimeout.Store(enabled)
 }
 
 func (p *Prober) withChainTag(hopOb, mainOb *conf.OutboundDetourConfig, fn func(inst *core.Instance, chainTag string) error) error {
@@ -388,7 +415,7 @@ func (p *Prober) withSingleTag(ob *conf.OutboundDetourConfig, fn func(inst *core
 func (p *Prober) MeasureChainDelay(ctx context.Context, hopOb *conf.OutboundDetourConfig, mainOb *conf.OutboundDetourConfig, timeout time.Duration) (int, error) {
 	var delay int
 	err := p.withChainTag(hopOb, mainOb, func(inst *core.Instance, chainTag string) error {
-		d, err := p.httpProbeViaTag(ctx, inst, chainTag, timeout)
+		d, err := p.httpProbeViaTag(ctx, inst, chainTag, timeout, true)
 		delay = d
 		return err
 	})
@@ -411,7 +438,7 @@ func (p *Prober) MeasureOutboundSpeed(ctx context.Context, ob *conf.OutboundDeto
 func (p *Prober) MeasureChainDelayWithHopWrapper(ctx context.Context, hopOb *conf.OutboundDetourConfig, mainOb *conf.OutboundDetourConfig, wrapHop func(outbound.Handler) outbound.Handler, timeout time.Duration) (int, error) {
 	var delay int
 	err := p.withChainTagWrapped(hopOb, mainOb, wrapHop, func(inst *core.Instance, chainTag string) error {
-		d, err := p.httpProbeViaTag(ctx, inst, chainTag, timeout)
+		d, err := p.httpProbeViaTag(ctx, inst, chainTag, timeout, true)
 		delay = d
 		return err
 	})
@@ -445,8 +472,11 @@ func (p *Prober) measureSpeedWithDialer(ctx context.Context, timeout time.Durati
 	overallBudget := timeout
 	if len(p.speedTestURLs) > 1 {
 		overallBudget = timeout + 3*time.Second
-		if overallBudget > 10*time.Second {
-			overallBudget = 10 * time.Second
+		if overallBudget > 13*time.Second {
+			overallBudget = 13 * time.Second
+		}
+		if overallBudget < timeout {
+			overallBudget = timeout
 		}
 	}
 	overallCtx, cancelOverall := context.WithTimeout(ctx, overallBudget)
@@ -465,8 +495,8 @@ func (p *Prober) measureSpeedWithDialer(ctx context.Context, timeout time.Durati
 		targetURL := p.speedTestURLs[idx]
 
 		attemptTimeout := timeout
-		if attempt > 0 && attemptTimeout > 3500*time.Millisecond {
-			attemptTimeout = 3500 * time.Millisecond
+		if attempt > 0 && attemptTimeout > 10*time.Second {
+			attemptTimeout = 10 * time.Second
 		}
 
 		var bps int64
@@ -523,12 +553,46 @@ func newSharedTaggedTransport() *http.Transport {
 	}
 }
 
-func (p *Prober) httpProbeViaTag(ctx context.Context, inst *core.Instance, tag string, timeout time.Duration) (int, error) {
+func (p *Prober) httpProbeViaTag(ctx context.Context, inst *core.Instance, tag string, timeout time.Duration, allowTimeoutFallback bool) (int, error) {
+	if len(p.testURLs) == 0 {
+		return -1, fmt.Errorf("no probe URL configured")
+	}
+	startIdx := int(p.testURLIdx.Load())
+	var lastErr error
+	for attempt := 0; attempt < len(p.testURLs); attempt++ {
+		if ctx.Err() != nil {
+			return -1, ctx.Err()
+		}
+		idx := (startIdx + attempt) % len(p.testURLs)
+		targetURL := p.testURLs[idx]
+
+		attemptTimeout := timeout
+		if attempt > 0 && attemptTimeout > 10*time.Second {
+			attemptTimeout = 10 * time.Second
+		}
+		ms, err := p.httpProbeSingle(ctx, inst, tag, targetURL, attemptTimeout)
+		if err == nil {
+			p.testURLIdx.Store(uint32(idx))
+			return ms, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			return -1, ctx.Err()
+		}
+		var statusErr *probeHTTPStatusError
+		if !allowTimeoutFallback && !errors.As(err, &statusErr) {
+			break
+		}
+	}
+	return -1, lastErr
+}
+
+func (p *Prober) httpProbeSingle(ctx context.Context, inst *core.Instance, tag string, targetURL string, timeout time.Duration) (int, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	reqCtx := context.WithValue(probeCtx, probeDialTargetKey{}, probeDialTarget{inst: inst, tag: tag})
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, p.testURL, nil)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return -1, err
 	}
@@ -543,7 +607,7 @@ func (p *Prober) httpProbeViaTag(ctx context.Context, inst *core.Instance, tag s
 	_ = resp.Body.Close()
 
 	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK && (resp.StatusCode < 300 || resp.StatusCode >= 400) {
-		return -1, fmt.Errorf("unexpected probe status %d", resp.StatusCode)
+		return -1, &probeHTTPStatusError{StatusCode: resp.StatusCode}
 	}
 	ms := int(time.Since(start).Milliseconds())
 	if ms < 1 {
@@ -584,8 +648,8 @@ func measureHTTPSpeedWithWindow(parentCtx context.Context, baseCtx context.Conte
 	// Once headers arrive, allow a bounded body-sampling window so slower multi-hop TLS setups
 	// still record real throughput instead of timing out at 0 bytes.
 	sampleWindow := timeout
-	if sampleWindow > 3500*time.Millisecond {
-		sampleWindow = 3500 * time.Millisecond
+	if sampleWindow > 10*time.Second {
+		sampleWindow = 10 * time.Second
 	}
 	remaining := time.Until(reqStart.Add(timeout))
 	minBodyWindow := 1500 * time.Millisecond
@@ -604,8 +668,13 @@ func measureHTTPSpeedWithWindow(parentCtx context.Context, baseCtx context.Conte
 	buf := make([]byte, 32*1024)
 	var totalBytes int64
 	var readErr error
-	for {
-		n, err := resp.Body.Read(buf)
+	const maxSpeedTestBytes int64 = 10 * 1024 * 1024
+	for totalBytes < maxSpeedTestBytes {
+		toRead := len(buf)
+		if rem := maxSpeedTestBytes - totalBytes; rem < int64(toRead) {
+			toRead = int(rem)
+		}
+		n, err := resp.Body.Read(buf[:toRead])
 		if n > 0 {
 			totalBytes += int64(n)
 		}

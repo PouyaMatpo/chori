@@ -33,10 +33,14 @@ class UpdateService {
   final String _platform;
 
   final ValueNotifier<bool> ready = ValueNotifier(false);
+  String? _readyVersion;
   Timer? _timer;
   File? _file;
   bool _checking = false;
   bool _disposed = false;
+
+  /// Version string of the downloaded update once [ready] is true.
+  String? get readyVersion => _readyVersion;
 
   bool get _enabled =>
       version.isNotEmpty &&
@@ -84,6 +88,7 @@ class UpdateService {
       );
       if (file == null || _disposed) return;
       _file = file;
+      _readyVersion = latest;
       ready.value = true;
     } catch (_) {
     } finally {

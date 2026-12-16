@@ -45,6 +45,14 @@ class _ChoriConnectAppState extends State<ChoriConnectApp> {
   final ActivationService _activation = ActivationService();
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.clientOverride == null && kIsDevBuild) {
+      unawaited(DesktopTrayService.instance.setDevMode(true));
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final home = HomeScreen(
       clientOverride: widget.clientOverride,
@@ -52,7 +60,7 @@ class _ChoriConnectAppState extends State<ChoriConnectApp> {
       activationService: widget.clientOverride != null ? null : _activation,
     );
     return MaterialApp(
-      title: 'chori',
+      title: kIsDevBuild ? 'chori DEV' : 'chori',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.dark,
       theme: ChoriTheme.build(Brightness.dark),
@@ -407,6 +415,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         closeBehavior: _settings.closeBehavior,
         connected: _status.connected,
         killSwitchLocked: _status.killSwitchLocked,
+        isDev: kIsDevBuild,
       ),
     );
   }
@@ -3148,13 +3157,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         Scaffold(
           backgroundColor: Colors.transparent,
           extendBody: true,
-          body: SafeArea(bottom: false, child: _buildBody(context)),
+          body: SafeArea(
+            bottom: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (ready)
+                  RepaintBoundary(
+                    child: UpdateBar(
+                      ready: _updates.ready,
+                      version: () => _updates.readyVersion,
+                      onUpdate: _installUpdate,
+                    ),
+                  ),
+                Expanded(child: _buildBody(context)),
+              ],
+            ),
+          ),
           bottomNavigationBar: ready
               ? RepaintBoundary(
-                  child: UpdateBar(
-                    ready: _updates.ready,
-                    onUpdate: _installUpdate,
-                    child: ChoriGlassBottomNav(
+                  child: ChoriGlassBottomNav(
                     currentIndex: _currentTab,
                     isConnected: _status.connected,
                     isConnecting: _busyConnecting || _status.connecting,
@@ -3185,7 +3207,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         unawaited(_flushSettingsEffects());
                       }
                     },
-                  ),
                   ),
                 )
               : null,

@@ -420,9 +420,12 @@ func TestProberSpeedtestFallsBackOnMirror429(t *testing.T) {
 	}
 }
 
-func TestDefaultSpeedTestMirrorsAvoidsLargeCFPayloadAndHasDiverseFallbacks(t *testing.T) {
-	if strings.Contains(DefaultSpeedTestURL, "bytes=25000000") || strings.Contains(DefaultSpeedTestURL, "bytes=10000000") {
-		t.Fatalf("DefaultSpeedTestURL should use <=5MB payload to avoid CF 429 rate-limit bucket, got %q", DefaultSpeedTestURL)
+func TestDefaultSpeedTestMirrorsUses10MBPayloadAndHasDiverseFallbacks(t *testing.T) {
+	if !strings.Contains(DefaultSpeedTestURL, "bytes=10000000") {
+		t.Fatalf("DefaultSpeedTestURL should use 10MB payload, got %q", DefaultSpeedTestURL)
+	}
+	if strings.Contains(DefaultSpeedTestURL, "bytes=25000000") {
+		t.Fatalf("DefaultSpeedTestURL should not exceed 10MB payload, got %q", DefaultSpeedTestURL)
 	}
 	if len(defaultSpeedTestMirrors) < 4 || defaultSpeedTestMirrors[0] != DefaultSpeedTestURL {
 		t.Fatalf("unexpected defaultSpeedTestMirrors: %v", defaultSpeedTestMirrors)
@@ -1061,5 +1064,139 @@ func TestPriorityCandidateQueueOrdersLowestChainDelayFirst(t *testing.T) {
 	}
 	if len(order) != 3 || order[0] != "Fast" || order[1] != "Mid" || order[2] != "Slow" {
 		t.Fatalf("expected lowest chainDelayMs popped first [Fast Mid Slow], got %v", order)
+	}
+}
+
+func TestDefaultRealPingMirrorsIncludesCloudflareFallback(t *testing.T) {
+	if DefaultRealPingURL != "http://www.gstatic.com/generate_204" {
+		t.Fatalf("unexpected DefaultRealPingURL: %q", DefaultRealPingURL)
+	}
+	if FallbackRealPingURL != "http://cp.cloudflare.com/generate_204" {
+		t.Fatalf("unexpected FallbackRealPingURL: %q", FallbackRealPingURL)
+	}
+	if len(defaultRealPingMirrors) < 2 || defaultRealPingMirrors[0] != DefaultRealPingURL || defaultRealPingMirrors[1] != FallbackRealPingURL {
+		t.Fatalf("unexpected defaultRealPingMirrors: %v", defaultRealPingMirrors)
+	}
+}
+
+func TestMeasureChainDelayFallsBackAndSticksToCloudflareMirror(t *testing.T) {
+	var primaryHits atomic.Int32
+	var fallbackHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/primary":
+			primaryHits.Add(1)
+			select {
+			case <-r.Context().Done():
+			case <-time.After(1500 * time.Millisecond):
+			}
+		case "/fallback":
+			fallbackHits.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	mainAddr, closeMain := startTestHTTPConnectProxy(t, "", 0)
+	defer closeMain()
+	hopAddr, closeHop := startTestHTTPConnectProxy(t, "", 0)
+	defer closeHop()
+
+	hopNode, _, _ := parser.ParseURI(fmt.Sprintf("http://%s#Hop", hopAddr))
+	mainNode, _, _ := parser.ParseURI(fmt.Sprintf("http://%s#Main", mainAddr))
+	hopOb, _ := BuildOutboundDetour(hopNode, "hop", "", "", 0, "")
+	mainOb, _ := BuildOutboundDetour(mainNode, "main-exit", "", "", 0, "")
+
+	p, err := NewProber("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	p.testURLs = []string{srv.URL + "/primary", srv.URL + "/fallback"}
+
+	delay1, err := p.MeasureChainDelay(context.Background(), hopOb, mainOb, 450*time.Millisecond)
+	if err != nil || delay1 <= 0 {
+		t.Fatalf("expected fallback mirror to succeed after primary timeout, got delay=%d err=%v", delay1, err)
+	}
+	if primaryHits.Load() != 1 || fallbackHits.Load() != 1 {
+		t.Fatalf("expected 1 hit each on first probe, got primary=%d fallback=%d", primaryHits.Load(), fallbackHits.Load())
+	}
+
+	delay2, err := p.MeasureChainDelay(context.Background(), hopOb, mainOb, 450*time.Millisecond)
+	if err != nil || delay2 <= 0 {
+		t.Fatalf("expected sticky fallback mirror to succeed on second probe, got delay=%d err=%v", delay2, err)
+	}
+	if primaryHits.Load() != 1 || fallbackHits.Load() != 2 {
+		t.Fatalf("expected primary skipped on second probe, got primary=%d fallback=%d", primaryHits.Load(), fallbackHits.Load())
+	}
+}
+
+func TestMeasureRealDelayFallbackBehavior(t *testing.T) {
+	var primaryMode atomic.Int32 // 0 = timeout, 1 = HTTP 403
+	var primaryHits atomic.Int32
+	var fallbackHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/primary":
+			primaryHits.Add(1)
+			if primaryMode.Load() == 1 {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			select {
+			case <-r.Context().Done():
+			case <-time.After(1500 * time.Millisecond):
+			}
+		case "/fallback":
+			fallbackHits.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	hopAddr, closeHop := startTestHTTPConnectProxy(t, "", 0)
+	defer closeHop()
+	hopNode, _, _ := parser.ParseURI(fmt.Sprintf("http://%s#Hop", hopAddr))
+	hopOb, _ := BuildOutboundDetour(hopNode, "hop", "", "", 0, "")
+
+	p, err := NewProber("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	p.testURLs = []string{srv.URL + "/primary", srv.URL + "/fallback"}
+
+	// By default, single-hop MeasureRealDelay does not double-wait on timeouts.
+	if _, err := p.MeasureRealDelay(context.Background(), hopOb, 300*time.Millisecond); err == nil {
+		t.Fatal("expected primary timeout without fallback by default")
+	}
+	if primaryHits.Load() != 1 || fallbackHits.Load() != 0 {
+		t.Fatalf("expected fallback skipped on timeout by default, got primary=%d fallback=%d", primaryHits.Load(), fallbackHits.Load())
+	}
+
+	// Fast HTTP status rejection (e.g. 403 from primary) triggers immediate fallback.
+	primaryMode.Store(1)
+	delay, err := p.MeasureRealDelay(context.Background(), hopOb, 600*time.Millisecond)
+	if err != nil || delay <= 0 {
+		t.Fatalf("expected fallback to succeed on HTTP 403, got delay=%d err=%v", delay, err)
+	}
+	if primaryHits.Load() != 2 || fallbackHits.Load() != 1 {
+		t.Fatalf("expected primary=2 fallback=1 after 403 fallback, got primary=%d fallback=%d", primaryHits.Load(), fallbackHits.Load())
+	}
+
+	// Reset sticky index and verify SetFallbackOnTimeout(true) also falls back on timeout.
+	p.testURLIdx.Store(0)
+	primaryMode.Store(0)
+	p.SetFallbackOnTimeout(true)
+	delay, err = p.MeasureRealDelay(context.Background(), hopOb, 350*time.Millisecond)
+	if err != nil || delay <= 0 {
+		t.Fatalf("expected fallback on timeout when SetFallbackOnTimeout(true), got delay=%d err=%v", delay, err)
+	}
+	if primaryHits.Load() != 3 || fallbackHits.Load() != 2 {
+		t.Fatalf("expected primary=3 fallback=2 with timeout fallback enabled, got primary=%d fallback=%d", primaryHits.Load(), fallbackHits.Load())
 	}
 }

@@ -781,21 +781,43 @@ class _ScanStatusLine extends StatelessWidget {
       listenable = null;
     }
 
+    final bool isBridgeScan =
+        !w.directSpeed.running &&
+        !w.cdnProgress.running &&
+        !w.fragmentProgress.running &&
+        !w.savedProgress.running &&
+        w.progress.running;
+
+    String statusLabel(ScanProgress sp) {
+      if (!isBridgeScan || !sp.pastTcpPrefilter) return what;
+      if (sp.phase == 'real_ping' && sp.tcpAlive > 0) {
+        return 'Testing bridges';
+      }
+      if (sp.phase == 'chain_test' && sp.pingHealthy > 0) {
+        return 'Testing chains';
+      }
+      if (sp.phase == 'speed_test' && sp.chainHealthy > 0) {
+        return 'Speedtesting bridges';
+      }
+      return what;
+    }
+
     Widget line(ScanProgress sp) {
       final p = ChoriTheme.paletteOf(context);
       final int done = sp.testedCount;
-      final double? fraction = sp.totalUnique > 0
-          ? (done / sp.totalUnique).clamp(0.0, 1.0)
+      final int total = sp.testedTotal;
+      final double? fraction = total > 0
+          ? (done / total).clamp(0.0, 1.0)
           : null;
-      final String count = sp.totalUnique > 0
-          ? ' · ${_groupDigits(done)} of ${_groupDigits(sp.totalUnique)}'
+      final String count = total > 0
+          ? ' · ${_groupDigits(done)} of ${_groupDigits(total)}'
           : '';
       return Column(
         key: const ValueKey('routes_scan_status'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            '$what$count',
+            '${statusLabel(sp)}$count',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: choriMono(Theme.of(context).textTheme.bodySmall)

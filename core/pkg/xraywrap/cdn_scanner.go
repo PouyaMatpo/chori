@@ -237,7 +237,7 @@ func (s *CdnScanner) run(ctx context.Context, req model.CdnScanRequest, cb ScanC
 	pingWorkers := clampInt(req.PingWorkers, 1, 16, minInt(len(candidates), 8))
 	speedWorkers := clampInt(req.SpeedWorkers, 1, 4, 1)
 	pingTimeout := time.Duration(clampInt(req.PingTimeoutMs, 1000, 10000, 3200)) * time.Millisecond
-	speedTimeout := time.Duration(clampInt(req.SpeedTimeoutMs, 1500, 30000, 5000)) * time.Millisecond
+	speedTimeout := time.Duration(clampInt(req.SpeedTimeoutMs, 1500, 30000, 10000)) * time.Millisecond
 
 	pingProbers, err := NewProberPool(pingWorkers, req.TestURL)
 	if err != nil {
@@ -248,6 +248,9 @@ func (s *CdnScanner) run(ctx context.Context, req model.CdnScanRequest, cb ScanC
 		return
 	}
 	defer CloseProbers(pingProbers)
+	for _, p := range pingProbers {
+		p.SetFallbackOnTimeout(true)
+	}
 
 	speedProbers, err := NewProberPoolWithSpeedURL(speedWorkers, req.TestURL, req.SpeedTestURL)
 	if err != nil {

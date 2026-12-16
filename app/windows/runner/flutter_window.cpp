@@ -312,8 +312,40 @@ void FlutterWindow::SetupTrayChannel() {
                 }
               }
             }
+            auto dev_it = args->find(flutter::EncodableValue("isDev"));
+            if (dev_it != args->end()) {
+              if (const auto* b = std::get_if<bool>(&dev_it->second)) {
+                if (is_dev_ != *b) {
+                  is_dev_ = *b;
+                  tooltip_dirty = true;
+                  if (HWND hwnd = GetHandle()) {
+                    ::SetWindowTextW(hwnd, is_dev_ ? L"chori DEV" : L"chori");
+                  }
+                }
+              }
+            }
             if (tooltip_dirty) {
               UpdateTrayTooltip();
+            }
+          }
+          result->Success();
+          return;
+        }
+        if (call.method_name() == "setDevMode") {
+          const auto* args =
+              std::get_if<flutter::EncodableMap>(call.arguments());
+          if (args) {
+            auto dev_it = args->find(flutter::EncodableValue("isDev"));
+            if (dev_it != args->end()) {
+              if (const auto* b = std::get_if<bool>(&dev_it->second)) {
+                if (is_dev_ != *b) {
+                  is_dev_ = *b;
+                  if (HWND hwnd = GetHandle()) {
+                    ::SetWindowTextW(hwnd, is_dev_ ? L"chori DEV" : L"chori");
+                  }
+                  UpdateTrayTooltip();
+                }
+              }
             }
           }
           result->Success();
@@ -435,11 +467,12 @@ void FlutterWindow::AddTrayIcon() {
   nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
   nid.uCallbackMessage = kTrayIconCallbackMessage;
   nid.hIcon = tray_icon_;
-  const wchar_t* tip = L"chori";
+  const wchar_t* tip = is_dev_ ? L"chori DEV" : L"chori";
   if (kill_switch_locked_) {
-    tip = L"chori - Kill Switch Locked";
+    tip = is_dev_ ? L"chori DEV - Kill Switch Locked"
+                  : L"chori - Kill Switch Locked";
   } else if (connected_) {
-    tip = L"chori - Tunnel Active";
+    tip = is_dev_ ? L"chori DEV - Tunnel Active" : L"chori - Tunnel Active";
   }
   wcscpy_s(nid.szTip, tip);
 
@@ -460,11 +493,12 @@ void FlutterWindow::UpdateTrayTooltip() {
   nid.hWnd = hwnd;
   nid.uID = kTrayIconId;
   nid.uFlags = NIF_TIP;
-  const wchar_t* tip = L"chori";
+  const wchar_t* tip = is_dev_ ? L"chori DEV" : L"chori";
   if (kill_switch_locked_) {
-    tip = L"chori - Kill Switch Locked";
+    tip = is_dev_ ? L"chori DEV - Kill Switch Locked"
+                  : L"chori - Kill Switch Locked";
   } else if (connected_) {
-    tip = L"chori - Tunnel Active";
+    tip = is_dev_ ? L"chori DEV - Tunnel Active" : L"chori - Tunnel Active";
   }
   wcscpy_s(nid.szTip, tip);
   ::Shell_NotifyIconW(NIM_MODIFY, &nid);
@@ -676,7 +710,8 @@ void FlutterWindow::ShowTrayContextMenu() {
   ::CheckMenuRadioItem(tunnel_menu, kCmdModeLocalProxy, kCmdModeTun,
                        checked_cmd, MF_BYCOMMAND);
 
-  ::AppendMenuW(menu, MF_STRING, kCmdShowWindow, L"Open chori");
+  ::AppendMenuW(menu, MF_STRING, kCmdShowWindow,
+                is_dev_ ? L"Open chori DEV" : L"Open chori");
   ::SetMenuDefaultItem(menu, kCmdShowWindow, FALSE);
   ::AppendMenuW(menu, MF_STRING, kCmdResetWindowPosition,
                 L"Reset Window Position");

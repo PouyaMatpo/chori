@@ -16,18 +16,16 @@ import (
 
 const (
 	directSpeedWorkers        = 4
-	directSpeedMaxBytes int64 = 48 * 1024 * 1024
+	directSpeedMaxBytes int64 = 10 * 1024 * 1024
 	directSpeedTick           = 100 * time.Millisecond
 	directSpeedWarmup         = 1500 * time.Millisecond
 	directSpeedReadIdle       = 4500 * time.Millisecond
 )
 
-// directSpeedMirrors prefers smaller Cloudflare payloads (5 MB / 2.5 MB) that avoid
-// triggering Cloudflare's 25 MB/10 MB per-IP 429 rate-limit bucket, followed by
-// EU/US Hetzner and Vultr mirrors.
+// directSpeedMirrors starts with Cloudflare's 10 MB payload followed by
+// EU/US CacheFly, OVH, Vultr, and Hetzner mirrors.
 var directSpeedMirrors = []string{
-	"https://speed.cloudflare.com/__down?bytes=5000000",
-	"https://speed.cloudflare.com/__down?bytes=2500000",
+	"https://speed.cloudflare.com/__down?bytes=10000000",
 	"https://cachefly.cachefly.net/10mb.test",
 	"https://proof.ovh.net/files/10Mb.dat",
 	"https://fra-de-ping.vultr.com/vultr.com.100MB.bin",
@@ -35,6 +33,7 @@ var directSpeedMirrors = []string{
 	"https://lon-gb-ping.vultr.com/vultr.com.100MB.bin",
 	"https://nbg1-speed.hetzner.com/100MB.bin",
 	"https://fsn1-speed.hetzner.com/100MB.bin",
+	"https://speed.cloudflare.com/__down?bytes=5000000",
 }
 
 // MeasureDirectSpeed measures the user's unproxied direct internet download speed
@@ -48,7 +47,7 @@ func MeasureDirectSpeed(ctx context.Context, hints FetchHints, customURL string,
 
 func measureDirectSingleURL(ctx context.Context, hints FetchHints, targetURL string, timeout time.Duration) (int64, error) {
 	if timeout <= 0 {
-		timeout = 5 * time.Second
+		timeout = 10 * time.Second
 	}
 	overallCtx, cancelAll := context.WithTimeout(ctx, timeout+4*time.Second)
 	defer cancelAll()
@@ -382,7 +381,7 @@ func measureDirectMultiStream(ctx context.Context, hints FetchHints, mirrors []s
 
 	sampleDuration := timeout
 	if sampleDuration <= 0 {
-		sampleDuration = 5 * time.Second
+		sampleDuration = 10 * time.Second
 	}
 	if sampleDuration > 20*time.Second {
 		sampleDuration = 20 * time.Second
@@ -424,6 +423,11 @@ func measureDirectMultiStream(ctx context.Context, hints FetchHints, mirrors []s
 	}
 
 	var totalBytes atomic.Int64
+	addBytes := func(n int) {
+		if totalBytes.Add(int64(n)) >= directSpeedMaxBytes {
+			cancelSample()
+		}
+	}
 	t0 := time.Now()
 
 	var wg sync.WaitGroup
@@ -437,11 +441,9 @@ func measureDirectMultiStream(ctx context.Context, hints FetchHints, mirrors []s
 			preferred := win.idx
 
 			if workerID == 0 && win.resp != nil {
-				totalBytes.Add(win.firstRead)
-				if !win.eof {
-					_, drainErr := drainResponseBody(win.resp, buf, func(n int) {
-						totalBytes.Add(int64(n))
-					})
+				addBytes(int(win.firstRead))
+				if !win.eof && sampleCtx.Err() == nil {
+					_, drainErr := drainResponseBody(sampleCtx, win.resp, buf, addBytes)
 					if sampleCtx.Err() != nil {
 						return
 					}
@@ -460,9 +462,7 @@ func measureDirectMultiStream(ctx context.Context, hints FetchHints, mirrors []s
 					return
 				}
 				preferred = idx
-				bytesRead, sErr := streamDirectURL(sampleCtx, client, targetURL, buf, func(n int) {
-					totalBytes.Add(int64(n))
-				}, func() {
+				bytesRead, sErr := streamDirectURL(sampleCtx, client, targetURL, buf, addBytes, func() {
 					pool.markSucceeded(idx)
 				})
 				if sampleCtx.Err() != nil {
@@ -505,7 +505,7 @@ sampleLoop:
 			curBytes := totalBytes.Load()
 			curElapsed := now.Sub(t0)
 			samples = append(samples, speedSample{elapsed: curElapsed, bytes: curBytes})
-			if !now.Before(dlDeadline) || (curBytes >= directSpeedMaxBytes && curElapsed >= 2500*time.Millisecond) {
+			if !now.Before(dlDeadline) || curBytes >= directSpeedMaxBytes {
 				s := speedSample{elapsed: curElapsed, bytes: curBytes}
 				endSample = &s
 				break sampleLoop
@@ -526,10 +526,10 @@ sampleLoop:
 	return computeSteadyStateSpeed(samples, sampleDuration, pool)
 }
 
-func drainResponseBody(resp *http.Response, buf []byte, onBytes func(int)) (int64, error) {
+func drainResponseBody(ctx context.Context, resp *http.Response, buf []byte, onBytes func(int)) (int64, error) {
 	defer resp.Body.Close()
 	var readTotal int64
-	for {
+	for ctx.Err() == nil {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
 			readTotal += int64(n)
@@ -542,6 +542,7 @@ func drainResponseBody(resp *http.Response, buf []byte, onBytes func(int)) (int6
 			return readTotal, readErr
 		}
 	}
+	return readTotal, ctx.Err()
 }
 
 func streamDirectURL(
@@ -570,7 +571,7 @@ func streamDirectURL(
 
 	var readTotal int64
 	var markedHealthy bool
-	for {
+	for ctx.Err() == nil {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
 			readTotal += int64(n)
@@ -590,6 +591,7 @@ func streamDirectURL(
 			return readTotal, readErr
 		}
 	}
+	return readTotal, ctx.Err()
 }
 
 func computeSteadyStateSpeed(samples []speedSample, sampleDuration time.Duration, pool *speedMirrorPool) (int64, error) {

@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:chori_connect/services/update_service.dart';
+import 'package:chori_connect/theme/app_theme.dart';
+import 'package:chori_connect/widgets/glass.dart';
 import 'package:chori_connect/widgets/update_button.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
@@ -69,6 +72,7 @@ void main() {
     final s = service('1.9.0');
     await s.check();
     expect(s.ready.value, isTrue);
+    expect(s.readyVersion, '1.10.0');
     expect(ranges, ['bytes=20000-']);
     expect(
       await File('${dir.path}/updates/1.10.0-a.exe').readAsBytes(),
@@ -93,25 +97,81 @@ void main() {
     expect(ranges, isEmpty);
   });
 
-  testWidgets('shows the button only when an update is ready', (tester) async {
+  testWidgets('shows the glass update bar at the top only when ready', (
+    tester,
+  ) async {
     final ready = ValueNotifier(false);
+    String? readyVersion;
+    final installGate = Completer<void>();
     var presses = 0;
+
     await tester.pumpWidget(
       MaterialApp(
+        theme: ChoriTheme.build(Brightness.dark),
         home: Scaffold(
-          bottomNavigationBar: UpdateBar(
-            ready: ready,
-            onUpdate: () async => presses++,
-            child: const SizedBox(height: 60),
+          body: SafeArea(
+            bottom: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                UpdateBar(
+                  ready: ready,
+                  version: () => readyVersion,
+                  onUpdate: () async {
+                    presses++;
+                    await installGate.future;
+                  },
+                ),
+                const Expanded(
+                  child: Center(
+                    key: ValueKey('body_content'),
+                    child: Text('Body'),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
+
+    expect(find.byKey(const ValueKey('update_bar')), findsNothing);
     expect(find.text('Update'), findsNothing);
+
+    readyVersion = '1.10.0';
     ready.value = true;
     await tester.pump();
-    await tester.tap(find.text('Update'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('update_bar')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('update_bar')),
+        matching: find.byType(Glass),
+      ),
+      findsNothing, // UpdateBar itself has key 'update_bar' on Glass
+    );
+    expect(
+      tester.widget(find.byKey(const ValueKey('update_bar'))),
+      isA<Glass>(),
+    );
+    expect(find.text('Update ready'), findsOneWidget);
+    expect(find.text('v1.10.0 · Restart to apply'), findsOneWidget);
+    expect(find.text('Update'), findsOneWidget);
+
+    final barRect = tester.getRect(find.byKey(const ValueKey('update_bar')));
+    final bodyRect = tester.getRect(find.byKey(const ValueKey('body_content')));
+    expect(barRect.top, lessThan(bodyRect.top));
+
+    await tester.tap(find.byKey(const ValueKey('update_button')));
     await tester.pump();
     expect(presses, 1);
+    expect(find.text('Installing update'), findsOneWidget);
+    expect(find.text('Updating...'), findsOneWidget);
+
+    installGate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Update ready'), findsOneWidget);
+    expect(find.text('Update'), findsOneWidget);
   });
 }

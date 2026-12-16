@@ -73,6 +73,7 @@ class FlutterWindow : public Win32Window {
   bool tunnel_busy_ = false;
   bool connected_ = false;
   bool kill_switch_locked_ = false;
+  bool is_dev_ = false;
   bool force_quit_ = false;
   bool quit_in_progress_ = false;
   bool has_normal_bounds_ = false;

@@ -149,7 +149,7 @@ func (s *Scanner) run(ctx context.Context, req model.ScanRequest, hints FetchHin
 		return
 	}
 
-	speedTimeout := time.Duration(clampInt(req.SpeedTimeoutMs, 1500, 30000, 5000)) * time.Millisecond
+	speedTimeout := time.Duration(clampInt(req.SpeedTimeoutMs, 1500, 30000, 10000)) * time.Millisecond
 	directBps := req.DirectSpeedBytesPerSec
 	isRetest := len(req.Items) > 0
 

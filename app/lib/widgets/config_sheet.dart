@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../models/models.dart';
 import '../services/activation.dart';
 import '../services/app_storage.dart';
+import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import 'glass.dart';
 
@@ -871,6 +872,14 @@ class _SettingsFormState extends State<_SettingsForm> {
               child: const Text('Reset to defaults'),
             ),
           ),
+          const SizedBox(height: 12),
+          Center(
+            child: Text(
+              _appVersionLabel(),
+              key: const ValueKey('settings_app_version'),
+              style: choriMono(textTheme.bodySmall).copyWith(color: p.subtleInk),
+            ),
+          ),
         ],
       ],
     );
@@ -934,6 +943,13 @@ class _SettingsFormState extends State<_SettingsForm> {
       ),
     );
   }
+}
+
+String _appVersionLabel() {
+  if (kAppVersion.isNotEmpty) {
+    return kIsDevBuild ? 'chori v$kAppVersion · dev' : 'chori v$kAppVersion';
+  }
+  return kIsDevBuild ? 'chori · dev build' : 'chori · local build';
 }
 
 String _closeLabel(CloseButtonBehavior b) => switch (b) {

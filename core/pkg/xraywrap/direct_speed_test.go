@@ -288,3 +288,29 @@ func TestMeasureDirectMultiStreamGivesUpQuicklyWhenBlocked(t *testing.T) {
 		t.Fatalf("took %s", took)
 	}
 }
+
+func TestMeasureDirectMultiStreamStopsAt10MiBCap(t *testing.T) {
+	var served atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		chunk := make([]byte, 32*1024)
+		for r.Context().Err() == nil {
+			n, err := w.Write(chunk)
+			served.Add(int64(n))
+			if err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	bps, err := measureDirectMultiStream(context.Background(), FetchHints{}, []string{srv.URL + "/huge"}, 10*time.Second)
+	if err != nil || bps <= 0 {
+		t.Fatalf("expected valid speed, got bps=%d err=%v", bps, err)
+	}
+	// 4 workers in flight may buffer slightly past 10 MiB before cancellation propagates,
+	// so allow a small margin while proving it stopped well short of a full 10s flood.
+	if got := served.Load(); got > directSpeedMaxBytes+2*1024*1024 {
+		t.Fatalf("expected download to stop near %d bytes, served %d bytes", directSpeedMaxBytes, got)
+	}
+}

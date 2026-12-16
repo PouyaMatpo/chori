@@ -18,6 +18,9 @@ bool ActivateExistingInstance() {
   HWND existing =
       ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"chori");
   if (!existing) {
+    existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"chori DEV");
+  }
+  if (!existing) {
     return false;
   }
   DWORD pid = 0;

@@ -535,7 +535,7 @@ func (s *FragmentScanner) run(ctx context.Context, req model.FragmentScanRequest
 	pingWorkers := 1
 	speedWorkers := 1
 	pingTimeout := time.Duration(clampInt(req.PingTimeoutMs, 1000, 12000, 4500)) * time.Millisecond
-	speedTimeout := time.Duration(clampInt(req.SpeedTimeoutMs, 1500, 30000, 5000)) * time.Millisecond
+	speedTimeout := time.Duration(clampInt(req.SpeedTimeoutMs, 1500, 30000, 10000)) * time.Millisecond
 
 	pingProbers, err := NewProberPool(pingWorkers, req.TestURL)
 	if err != nil {

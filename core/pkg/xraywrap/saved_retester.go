@@ -74,7 +74,7 @@ func (d *DirectSpeedTester) Start(
 	}
 
 	go func() {
-		speedTimeout := time.Duration(clampInt(req.SpeedTimeoutMs, 1500, 30000, 5000)) * time.Millisecond
+		speedTimeout := time.Duration(clampInt(req.SpeedTimeoutMs, 1500, 30000, 10000)) * time.Millisecond
 		bps, err := MeasureDirectSpeed(ctx, hints, req.SpeedTestURL, speedTimeout)
 
 		d.mu.Lock()
@@ -222,7 +222,7 @@ func (r *SavedRetester) run(ctx context.Context, req model.SavedRetestRequest, c
 	}
 
 	pingTimeout := time.Duration(clampInt(req.PingTimeoutMs, 1000, 12000, 3500)) * time.Millisecond
-	speedTimeout := time.Duration(clampInt(req.SpeedTimeoutMs, 1500, 30000, 5000)) * time.Millisecond
+	speedTimeout := time.Duration(clampInt(req.SpeedTimeoutMs, 1500, 30000, 10000)) * time.Millisecond
 
 	pingProber, err := NewProberWithURLs(req.TestURL, req.SpeedTestURL)
 	if err != nil {
@@ -233,6 +233,7 @@ func (r *SavedRetester) run(ctx context.Context, req model.SavedRetestRequest, c
 		return
 	}
 	defer pingProber.Close()
+	pingProber.SetFallbackOnTimeout(true)
 
 	speedProber, err := NewProberWithURLs(req.TestURL, req.SpeedTestURL)
 	if err != nil {
