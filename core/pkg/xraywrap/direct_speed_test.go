@@ -271,3 +271,20 @@ func TestMeasureDirectMultiStreamHonorsCancellation(t *testing.T) {
 		t.Fatalf("expected prompt cancellation, took %v", time.Since(start))
 	}
 }
+
+func TestMeasureDirectMultiStreamGivesUpQuicklyWhenBlocked(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	base := "http://" + ln.Addr().String()
+
+	start := time.Now()
+	if _, err := measureDirectMultiStream(context.Background(), FetchHints{}, []string{base + "/a", base + "/b"}, 5*time.Second); err == nil {
+		t.Fatal("expected an error")
+	}
+	if took := time.Since(start); took > 8*time.Second {
+		t.Fatalf("took %s", took)
+	}
+}

@@ -63,18 +63,35 @@ jobs:
             --build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER" \
             --dart-define-from-file=../private/build.json --dart-define=CHORI_VERSION="$VERSION"
           cp ../core/build/chori-core.exe build/windows/x64/runner/Release/
+      - name: Driver test
+        shell: bash
+        env:
+          CHORI_DRIVER_TEST: 1
+        run: cd core && go test ./pkg/ndisvpn -run TestDriverInstallsOnCleanWindows -v -count=1
       - name: Package
         shell: pwsh
+        env:
+          CERT: ${{ secrets.WINDOWS_CERT }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
+          $env:CERT_FILE = "$env:RUNNER_TEMP\sign.pfx"
+          [IO.File]::WriteAllBytes($env:CERT_FILE, [Convert]::FromBase64String($env:CERT))
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Select-Object -Last 1
           foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
             Copy-Item "$crt\$dll" app\build\windows\x64\runner\Release\ -ErrorAction Stop
           }
+          scripts\sign.ps1 @(Get-ChildItem app\build\windows\x64\runner\Release -Recurse -Include *.exe, *.dll | ForEach-Object FullName)
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup --version 6.7.1 -y --no-progress }
-          & $iscc "/DAppVersion=$env:VERSION" scripts\installer.iss
+          & $iscc "/DAppVersion=$env:VERSION" /DSign "/Ssign=pwsh -NoProfile -File `$q$PWD\scripts\sign.ps1`$q `$f" scripts\installer.iss
           if ($LASTEXITCODE -ne 0) { throw "Installer failed" }
+          Remove-Item $env:CERT_FILE
+          Get-ChildItem dist\*.exe, app\build\windows\x64\runner\Release\* -Include *.exe, *.dll | ForEach-Object {
+            $sig = Get-AuthenticodeSignature $_
+            if (-not $sig.SignerCertificate) { throw "$($_.Name) is not signed" }
+            "$($_.Name): $($sig.SignerCertificate.Subject)"
+          }
       - name: Update test
         shell: pwsh
         env:
@@ -100,6 +117,7 @@ jobs:
           $version = (Get-Item "$dir\chori.exe").VersionInfo.ProductVersion
           if (-not $version.StartsWith($env:VERSION)) { throw "Still on $version" }
           if (-not (Get-Process chori -ErrorAction SilentlyContinue)) { throw "App did not reopen" }
+          if (-not (Test-Path "$dir\driver\*.msi")) { throw "Driver is missing" }
           "Updated to $version and reopened"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

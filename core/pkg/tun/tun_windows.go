@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/choriconnect/chori-core/pkg/ndisvpn"
@@ -84,6 +85,11 @@ func (m *windowsTunManager) PrepareBeforeStart(tunName string, tunFD int) (int32
 	}
 
 	ifIdx, gw, ifaceName, err := findDefaultRouteWindows()
+	// Adapters drop briefly right after the driver is installed.
+	for i := 0; err != nil && i < 20; i++ {
+		time.Sleep(500 * time.Millisecond)
+		ifIdx, gw, ifaceName, err = findDefaultRouteWindows()
+	}
 	if err != nil {
 		return 0, "", fmt.Errorf("detect default route: %w", err)
 	}

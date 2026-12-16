@@ -53,6 +53,7 @@ if (-not $SwapOnly) {
     Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $OutDir "wintun.dll")
 
     Copy-Item -Force (Join-Path $CoreDir "build\chori-core.exe") (Join-Path $OutDir "chori-core.exe")
+    Copy-Item -Recurse -Force (Join-Path $CoreDir "driver") $OutDir
 }
 
 $BinDir = Join-Path $Root "bin"

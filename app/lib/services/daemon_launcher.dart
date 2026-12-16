@@ -7,8 +7,6 @@ import 'package:flutter/services.dart';
 import '../models/models.dart';
 import 'activation.dart';
 import 'core_client.dart';
-import 'desktop_tray.dart';
-import 'startup_service.dart';
 
 class DaemonLauncher {
   static const MethodChannel _androidChannel = MethodChannel(
@@ -155,29 +153,6 @@ class DaemonLauncher {
 
   Future<void> disconnectAndroidVpn() async {
     await _androidChannel.invokeMethod('disconnectVpn');
-  }
-
-  Future<bool> relaunchElevated() async {
-    final exe = appLaunchPath;
-    if (Platform.isWindows) {
-      await stop();
-      final res = await Process.run('powershell', [
-        '-NoProfile',
-        '-Command',
-        'Start-Process -FilePath "${exe.replaceAll('"', '`"')}" -ArgumentList "--relaunch" -Verb RunAs',
-      ]);
-      if (res.exitCode == 0) {
-        await DesktopTrayService.instance.removeTrayIcon();
-        exit(0);
-      }
-      return false;
-    }
-    if (Platform.isLinux) {
-      await stop();
-      await Process.start('pkexec', [exe], mode: ProcessStartMode.detached);
-      exit(0);
-    }
-    return false;
   }
 
   Future<void> stop() async {

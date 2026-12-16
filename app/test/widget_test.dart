@@ -78,7 +78,6 @@ void main() {
                   connectError: '',
                   onModeChanged: (m) => setState(() => mode = m),
                   onToggleConnect: () {},
-                  onRelaunchElevated: () {},
                   onSelectChain: (c) => setState(() => selected = c),
                 );
               },
@@ -2033,7 +2032,6 @@ void main() {
                   connectError: '',
                   onModeChanged: (_) {},
                   onToggleConnect: () {},
-                  onRelaunchElevated: () {},
                 );
               },
             ),
@@ -2280,7 +2278,6 @@ void main() {
               connectError: '',
               onModeChanged: (_) {},
               onToggleConnect: () {},
-              onRelaunchElevated: () {},
             ),
           ),
         ),
@@ -3167,7 +3164,6 @@ void main() {
                   onModeChanged: (_) {},
                   onRouteModeChanged: (rm) => setState(() => routeMode = rm),
                   onToggleConnect: () {},
-                  onRelaunchElevated: () {},
                   onSelectCdn: (c) => setState(() => selectedCdn = c),
                 );
               },
@@ -4016,7 +4012,6 @@ void main() {
                 connectError: 'Sample connection error banner',
                 onModeChanged: (_) {},
                 onToggleConnect: () {},
-                onRelaunchElevated: () {},
               ),
             ),
           ),
@@ -4067,7 +4062,6 @@ void main() {
               connectError: '',
               onModeChanged: (_) {},
               onToggleConnect: () {},
-              onRelaunchElevated: () {},
             ),
           ),
         ),
@@ -4256,7 +4250,6 @@ void main() {
                   onModeChanged: (_) {},
                   onRouteModeChanged: (m) => setState(() => routeMode = m),
                   onToggleConnect: () {},
-                  onRelaunchElevated: () {},
                   onGoToScan: () => scanTapCount++,
                   onGoToSettings: () => settingsTapCount++,
                 );
@@ -4829,7 +4822,6 @@ void main() {
                   portConflictDetail: detail,
                   onModeChanged: (_) {},
                   onToggleConnect: () {},
-                  onRelaunchElevated: () {},
                   onFindAndKillPort: (port) => killedPort = port,
                   onKillPortAsAdmin: (port) => adminKilledPort = port,
                   onGoToSettings: () {},
@@ -5380,7 +5372,6 @@ void main() {
               onModeChanged: (_) {},
               onRouteModeChanged: (_) {},
               onToggleConnect: () {},
-              onRelaunchElevated: () {},
             ),
           ),
         ),
@@ -5540,7 +5531,6 @@ void main() {
                     connectError: '',
                     onModeChanged: (_) {},
                     onToggleConnect: () {},
-                    onRelaunchElevated: () {},
                   ),
                 ),
               ],
@@ -5563,6 +5553,138 @@ void main() {
 
       expect(find.text('Scanning CDN · 18 of 18'), findsOneWidget);
       expect(find.text('18 of 18 tested'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ChoriConnectApp connects to the first working route when the direct speed test is blocked',
+    (WidgetTester tester) async {
+      await HttpOverrides.runWithHttpOverrides(() async {
+        final server = (await tester.runAsync(
+          () => HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+        ))!;
+        server.idleTimeout = null;
+        HttpResponse? sse;
+        final paths = <String>[];
+        final connectedIds = <String>[];
+
+        server.listen((req) async {
+          final path = req.uri.path;
+          paths.add(path);
+          if (path == '/api/events') {
+            req.response.bufferOutput = false;
+            req.response.headers.contentType = ContentType(
+              'text',
+              'event-stream',
+              charset: 'utf-8',
+            );
+            req.response.write(': ping\n\n');
+            await req.response.flush();
+            sse = req.response;
+            return;
+          }
+          Map<String, dynamic>? reply = switch (path) {
+            '/api/status' => {'connected': false, 'platform': 'windows'},
+            '/api/main-config' => {
+              'id': 'm1',
+              'protocol': 'vless',
+              'address': 'tonami.exmpl.test',
+              'port': 2087,
+              'rawUri': kDefaultMainConfigUri,
+            },
+            '/api/speedtest/start' => {'running': true},
+            '/api/cdn-scan/start' => {'phase': 'real_ping', 'running': true},
+            _ => null,
+          };
+          if (path == '/api/connect') {
+            final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
+            connectedIds.add(body['chainId'] as String);
+            reply = {
+              'connected': true,
+              'mode': 'local_proxy',
+              'activeChainId': body['chainId'],
+              'platform': 'windows',
+            };
+          }
+          req.response
+            ..statusCode = reply == null ? HttpStatus.notFound : HttpStatus.ok
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode(reply ?? {}))
+            ..close();
+        });
+
+        Future<void> pumpUntil(bool Function() done) async {
+          for (int i = 0; i < 50 && !done(); i++) {
+            await tester.pump(const Duration(milliseconds: 20));
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 20)),
+            );
+            await tester.pump();
+          }
+        }
+
+        Future<void> send(String type, Object payload) => tester.runAsync(
+          () async => sse!.write(
+            'data: ${jsonEncode({'type': type, 'payload': payload})}\n\n',
+          ),
+        );
+
+        final client = CoreClient(
+          DaemonEndpoint(port: server.port, token: 'tok'),
+        );
+        await tester.binding.setSurfaceSize(const Size(420, 760));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await tester.pumpWidget(
+          ChoriConnectApp(
+            clientOverride: client,
+            storageOverride: MemoryAppStorage(),
+          ),
+        );
+        await pumpUntil(
+          () =>
+              sse != null &&
+              find.text('Scan and Connect').evaluate().isNotEmpty,
+        );
+        await tester.tap(find.byKey(const ValueKey('power_connect_button')));
+        await pumpUntil(() => paths.contains('/api/speedtest/start'));
+
+        await send('direct_speed', {
+          'running': false,
+          'speedBytesPerSec': -1,
+          'testedAt': 100,
+          'error': 'all speedtest mirrors failed',
+        });
+        await pumpUntil(() => paths.contains('/api/cdn-scan/start'));
+        expect(paths, contains('/api/cdn-scan/start'));
+
+        await send('cdn_snapshot', [
+          {
+            'index': 1,
+            'label': 'Cloudflare 1',
+            'hop': {
+              'id': 'cdn-only',
+              'protocol': 'vless',
+              'address': '192.0.2.10',
+              'port': 2087,
+              'network': 'ws',
+              'rawUri': 'vless://x@192.0.2.10:2087?type=ws',
+            },
+            'hopDelayMs': 900,
+            'chainDelayMs': 900,
+            'speedBytesPerSec': 20000,
+            'testedAt': 1,
+          },
+        ]);
+        await pumpUntil(() => find.text('Connected').evaluate().isNotEmpty);
+        expect(connectedIds, ['cdn-only']);
+        expect(find.text('Connected'), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() async {
+          client.dispose();
+          await server.close(force: true);
+        });
+      }, _PassthroughHttpOverrides());
     },
   );
 

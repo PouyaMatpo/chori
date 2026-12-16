@@ -294,9 +294,9 @@ func acquireInitialSpeedStream(ctx context.Context, client *http.Client, pool *s
 	}
 
 	// Probe primary mirror first with a single request (avoids 4x 429 bursts).
-	// Use a manual AfterFunc timer so winning streams are not killed after 3.5s.
+	// Use a manual AfterFunc timer so winning streams are not killed after 2.5s.
 	pCtx, pCancel := context.WithCancel(ctx)
-	pTimer := time.AfterFunc(3500*time.Millisecond, pCancel)
+	pTimer := time.AfterFunc(2500*time.Millisecond, pCancel)
 	firstRes := openProbeStream(pCtx, client, 0, mirrors[0])
 	pTimer.Stop()
 	if firstRes.err == nil {
@@ -331,7 +331,7 @@ func acquireInitialSpeedStream(ctx context.Context, client *http.Client, pool *s
 		}
 	}
 
-	raceTimer := time.AfterFunc(5500*time.Millisecond, func() {
+	raceTimer := time.AfterFunc(4000*time.Millisecond, func() {
 		cancelAllExcept(-1)
 	})
 	defer raceTimer.Stop()

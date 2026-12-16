@@ -240,7 +240,8 @@ class CoreClient {
     final json = await _request(
       'POST',
       '/api/connect',
-      timeout: const Duration(seconds: 30),
+      // The first VPN connection also installs the driver.
+      timeout: const Duration(seconds: 90),
       body: {
         'chainId': chain.hop.id,
         'hop': chain.hop.toJson(),

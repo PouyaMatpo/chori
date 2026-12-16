@@ -375,32 +375,35 @@ func resolveIPsResilient(ctx context.Context, host string, bindIfIndex uint32, s
 		return out, nil
 	}
 
+	// Both servers are asked at once: either one may be blocked.
 	publicLookup := func() ([]net.IP, error) {
 		control := makeDirectSocketControl(bindIfIndex, sockMark)
-		for _, dnsAddr := range []string{"1.1.1.1:53", "8.8.8.8:53"} {
-			r := &net.Resolver{
-				PreferGo: true,
-				Dial: func(dCtx context.Context, network, _ string) (net.Conn, error) {
-					d := &net.Dialer{
-						Timeout: 3 * time.Second,
-						Control: control,
-					}
-					return d.DialContext(dCtx, network, dnsAddr)
-				},
-			}
-			rCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-			addrs, err := r.LookupIPAddr(rCtx, host)
-			cancel()
-			if err == nil && len(addrs) > 0 {
+		servers := []string{"1.1.1.1:53", "8.8.8.8:53"}
+		rCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		results := make(chan []net.IP, len(servers))
+		for _, dnsAddr := range servers {
+			go func() {
+				r := &net.Resolver{
+					PreferGo: true,
+					Dial: func(dCtx context.Context, network, _ string) (net.Conn, error) {
+						d := &net.Dialer{Timeout: 2 * time.Second, Control: control}
+						return d.DialContext(dCtx, network, dnsAddr)
+					},
+				}
+				addrs, _ := r.LookupIPAddr(rCtx, host)
 				out := make([]net.IP, 0, len(addrs))
 				for _, a := range addrs {
 					if a.IP != nil {
 						out = append(out, a.IP)
 					}
 				}
-				if len(out) > 0 {
-					return out, nil
-				}
+				results <- out
+			}()
+		}
+		for range servers {
+			if ips := <-results; len(ips) > 0 {
+				return ips, nil
 			}
 		}
 		return nil, fmt.Errorf("DNS lookup failed")

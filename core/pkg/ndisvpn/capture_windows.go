@@ -702,14 +702,35 @@ func openNdisAPIWithStart() (*ndisapi.NdisApi, error) {
 		return nil, fmt.Errorf("administrator privileges are required for System VPN (NDIS) mode")
 	}
 	if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND) {
-		if startErr := ensureNdisrdServiceRunning(); startErr == nil {
-			if retryAPI, retryErr := ndisapi.NewNdisApi(); retryErr == nil {
-				return retryAPI, nil
+		if !driverServiceExists() {
+			if err := installDriver(); err != nil {
+				return nil, err
 			}
 		}
-		return nil, fmt.Errorf("Windows Packet Filter (ndisrd) driver is not installed or not running")
+		if err := ensureNdisrdServiceRunning(); err != nil {
+			return nil, fmt.Errorf("start VPN driver: %w", err)
+		}
+		retryAPI, retryErr := ndisapi.NewNdisApi()
+		if retryErr != nil {
+			return nil, fmt.Errorf("open VPN driver: %w", retryErr)
+		}
+		return retryAPI, nil
 	}
 	return nil, fmt.Errorf("open NDISAPI driver: %w", err)
+}
+
+func driverServiceExists() bool {
+	m, err := mgr.Connect()
+	if err != nil {
+		return false
+	}
+	defer m.Disconnect()
+	srv, err := m.OpenService("ndisrd")
+	if err != nil {
+		return false
+	}
+	srv.Close()
+	return true
 }
 
 func ensureNdisrdServiceRunning() error {

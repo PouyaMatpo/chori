@@ -24,9 +24,14 @@ Compression=lzma2/max
 SolidCompression=yes
 OutputDir=..\dist
 OutputBaseFilename=chori-windows
+#ifdef Sign
+SignTool=sign
+SignedUninstaller=yes
+#endif
 
 [Files]
 Source: "..\app\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
+Source: "..\core\driver\*"; DestDir: "{app}\driver"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\chori"; Filename: "{app}\chori.exe"
@@ -36,7 +41,7 @@ Name: "{userdesktop}\chori"; Filename: "{app}\chori.exe"; Check: not WizardSilen
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "ChoriConnect"; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{app}\chori.exe"; Flags: nowait
+Filename: "{app}\chori.exe"; Flags: nowait shellexec
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM chori.exe"; Flags: runhidden; RunOnceId: "stop"
@@ -73,5 +78,5 @@ var
 begin
   Exe := ExpandConstant('{param:DIR|}') + '\chori.exe';
   if not Installed and WizardSilent and FileExists(Exe) then
-    Exec(Exe, '', '', SW_SHOWNORMAL, ewNoWait, Code);
+    ShellExec('', Exe, '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;

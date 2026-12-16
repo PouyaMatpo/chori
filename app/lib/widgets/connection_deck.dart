@@ -46,7 +46,6 @@ class ConnectionDeck extends StatelessWidget {
     required this.onModeChanged,
     this.onRouteModeChanged,
     required this.onToggleConnect,
-    required this.onRelaunchElevated,
     this.onFindAndKillPort,
     this.onKillPortAsAdmin,
     this.onSelectChain,
@@ -90,7 +89,6 @@ class ConnectionDeck extends StatelessWidget {
   final ValueChanged<TunnelMode> onModeChanged;
   final ValueChanged<RouteMode>? onRouteModeChanged;
   final VoidCallback onToggleConnect;
-  final VoidCallback onRelaunchElevated;
   final ValueChanged<int>? onFindAndKillPort;
   final ValueChanged<int>? onKillPortAsAdmin;
   final ValueChanged<ProxyChainItem>? onSelectChain;

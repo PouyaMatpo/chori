@@ -1908,7 +1908,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (!_status.connected) {
       if (!_autoConnectAfterFullScan) return;
       final int userDirectSpeed = _directSpeed.speedBytesPerSec;
-      if (userDirectSpeed <= 0 ||
+      // No direct speed means the open internet is blocked, so any working
+      // route is better than waiting for the rest of the scan.
+      if (userDirectSpeed > 0 &&
           fastest.item.speedBytesPerSec <= userDirectSpeed) {
         return;
       }
@@ -2450,19 +2452,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     setState(() {
       _busyFreeingPort = true;
-      _portConflictDetail = 'Requesting administrator permission...';
+      _portConflictDetail = 'Stopping the app that uses this port...';
     });
 
     try {
-      final taskkillArgs = [
+      final res = await Process.run('taskkill', [
         '/F',
         for (final pid in pids) ...['/PID', '$pid'],
-      ].join(' ');
-
-      final res = await Process.run('powershell', [
-        '-NoProfile',
-        '-Command',
-        'Start-Process -FilePath "taskkill.exe" -ArgumentList "$taskkillArgs" -Verb RunAs -Wait -WindowStyle Hidden',
       ]);
 
       if (!mounted || _disposed) return;
@@ -2471,7 +2467,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         setState(() {
           _busyFreeingPort = false;
           _portConflictDetail =
-              'Administrator prompt was cancelled or failed. Could not stop ${_portConflictAdminProcesses.map((p) => p.displayLabel).join(', ')}.';
+              'Could not stop ${_portConflictAdminProcesses.map((p) => p.displayLabel).join(', ')}.';
         });
         return;
       }
@@ -3432,7 +3428,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               onKillPortAsAdmin: Platform.isWindows
                   ? _killPortProcessAsAdmin
                   : null,
-              onRelaunchElevated: () => _launcher.relaunchElevated(),
               onSelectChain: _selectChain,
               onSelectCdn: _selectCdn,
               onSelectFragment: _selectFragment,
