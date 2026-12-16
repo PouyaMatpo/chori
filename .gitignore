@@ -1,0 +1,8 @@
+/bin/
+/core/build/
+/app/build/
+/private/
+/activation-kit/
+/dist/
+/bin.old*/
+/bin.staging/

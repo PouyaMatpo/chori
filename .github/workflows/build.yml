@@ -1,0 +1,188 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+env:
+  FLUTTER: 3.47.2
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      name: ${{ steps.v.outputs.name }}
+    steps:
+      - id: v
+        run: |
+          if [[ "$GITHUB_REF" =~ ^refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "name=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            echo "Tags must look like v1.2.3"; exit 1
+          else
+            echo "name=0.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          fi
+
+  windows:
+    needs: version
+    runs-on: windows-2025
+    env:
+      VERSION: ${{ needs.version.outputs.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ env.FLUTTER }}
+          cache: true
+      - name: Test
+        shell: bash
+        run: |
+          (cd core && go test ./...)
+          (cd app && flutter test)
+      - name: Build
+        shell: bash
+        env:
+          BUILD_JSON: ${{ secrets.CHORI_BUILD_JSON }}
+        run: |
+          mkdir -p private && printf '%s' "$BUILD_JSON" > private/build.json
+          (cd core && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -H=windowsgui" -o build/chori-core.exe ./cmd/chori-core)
+          cd app
+          flutter build windows --release --no-tree-shake-icons \
+            --build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER" \
+            --dart-define-from-file=../private/build.json --dart-define=CHORI_VERSION="$VERSION"
+          cp ../core/build/chori-core.exe build/windows/x64/runner/Release/
+      - name: Package
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Select-Object -Last 1
+          foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            Copy-Item "$crt\$dll" app\build\windows\x64\runner\Release\ -ErrorAction Stop
+          }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --version 6.7.1 -y --no-progress }
+          & $iscc "/DAppVersion=$env:VERSION" scripts\installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Installer failed" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  linux:
+    needs: version
+    runs-on: ubuntu-22.04
+    env:
+      VERSION: ${{ needs.version.outputs.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ env.FLUTTER }}
+          cache: true
+      - name: Build
+        env:
+          BUILD_JSON: ${{ secrets.CHORI_BUILD_JSON }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev desktop-file-utils xvfb
+          mkdir -p private && printf '%s' "$BUILD_JSON" > private/build.json
+          bash scripts/build_linux.sh --build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER" --dart-define=CHORI_VERSION="$VERSION"
+          bash scripts/package_linux.sh
+      - name: Smoke test
+        run: |
+          chmod +x dist/chori-linux.AppImage
+          code=0
+          timeout 15 xvfb-run -a dist/chori-linux.AppImage --appimage-extract-and-run || code=$?
+          test "$code" = 124
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: dist/*
+          if-no-files-found: error
+
+  android:
+    needs: version
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.version.outputs.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ env.FLUTTER }}
+          cache: true
+      - name: Build
+        env:
+          BUILD_JSON: ${{ secrets.CHORI_BUILD_JSON }}
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p private dist && printf '%s' "$BUILD_JSON" > private/build.json
+          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=chori\nkeyPassword=%s\n' \
+            "$RUNNER_TEMP/release.jks" "$KEY_PASS" "$KEY_PASS" > app/android/key.properties
+          bash scripts/build_android.sh --build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER" --dart-define=CHORI_VERSION="$VERSION"
+          cp app/build/app/outputs/flutter-apk/app-release.apk dist/chori-android.apk
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)/apksigner" verify --print-certs dist/chori-android.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [version, windows, linux, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Write update manifest
+        working-directory: dist
+        run: |
+          entry() { jq -n --arg n "$1" --arg h "$(sha256sum "$1" | cut -d' ' -f1)" '{name: $n, sha256: $h}'; }
+          jq -n --arg v "$VERSION" \
+            --argjson windows "$(entry chori-windows.exe)" \
+            --argjson linux "$(entry chori-linux.AppImage)" \
+            --argjson android "$(entry chori-android.apk)" \
+            '{version: $v, files: {windows: $windows, linux: $linux, android: $android}}' > latest.json
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --title "$VERSION" --notes ""
