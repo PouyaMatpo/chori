@@ -81,7 +81,8 @@ jobs:
           foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
             Copy-Item "$crt\$dll" app\build\windows\x64\runner\Release\ -ErrorAction Stop
           }
-          scripts\sign.ps1 @(Get-ChildItem app\build\windows\x64\runner\Release -Recurse -Include *.exe, *.dll | ForEach-Object FullName)
+          $files = Get-ChildItem app\build\windows\x64\runner\Release -Recurse -Include *.exe, *.dll | ForEach-Object FullName
+          scripts\sign.ps1 @files
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup --version 6.7.1 -y --no-progress }
           & $iscc "/DAppVersion=$env:VERSION" /DSign "/Ssign=pwsh -NoProfile -File `$q$PWD\scripts\sign.ps1`$q `$f" scripts\installer.iss
