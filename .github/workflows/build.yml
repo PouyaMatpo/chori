@@ -75,6 +75,32 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup --version 6.7.1 -y --no-progress }
           & $iscc "/DAppVersion=$env:VERSION" scripts\installer.iss
           if ($LASTEXITCODE -ne 0) { throw "Installer failed" }
+      - name: Update test
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\chori"
+          $silent = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$dir"
+          gh release download -R $env:GITHUB_REPOSITORY -p chori-windows.exe -D old
+          Start-Process old\chori-windows.exe -ArgumentList $silent
+          $deadline = (Get-Date).AddSeconds(90)
+          while (-not (Get-Process chori -ErrorAction SilentlyContinue)) {
+            if ((Get-Date) -gt $deadline) { throw "Old version did not start" }
+            Start-Sleep 1
+          }
+          Start-Sleep 5
+          $old = Get-Process chori
+          $setup = Start-Process dist\chori-windows.exe -ArgumentList $silent -PassThru
+          Start-Sleep 5
+          if ($old.HasExited) { throw "Installer closed the app instead of waiting" }
+          $old | Stop-Process -Force
+          if (-not $setup.WaitForExit(90000)) { throw "Installer hung" }
+          Start-Sleep 5
+          $version = (Get-Item "$dir\chori.exe").VersionInfo.ProductVersion
+          if (-not $version.StartsWith($env:VERSION)) { throw "Still on $version" }
+          if (-not (Get-Process chori -ErrorAction SilentlyContinue)) { throw "App did not reopen" }
+          "Updated to $version and reopened"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
@@ -136,6 +162,14 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER }}
           cache: true
+      - name: Install NDK
+        run: |
+          for i in 1 2 3; do
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" > /dev/null && exit 0
+            rm -rf "$ANDROID_HOME/.temp" "$ANDROID_HOME/ndk/28.2.13676358"
+            sleep 10
+          done
+          exit 1
       - name: Build
         env:
           BUILD_JSON: ${{ secrets.CHORI_BUILD_JSON }}
