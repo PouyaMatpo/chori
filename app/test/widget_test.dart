@@ -188,11 +188,10 @@ void main() {
       expect(connectedBtn.onPressed, isNotNull);
       expect(find.text('Connected'), findsOneWidget);
       expect(find.text('Disconnect'), findsOneWidget);
-      // Quiet fill inside the dock; with solid glass (tests run as Android)
-      // that is the surface color, one step off the dock.
+      // Quiet fill inside the dock: translucent glass fill on light theme.
       expect(
         connectedBtn.style?.backgroundColor?.resolve({}),
-        ChoriPalette.light.surface,
+        const Color(0x0A000000),
       );
       expect(find.byKey(const ValueKey('connected_clock')), findsOneWidget);
       expect(find.text('Download'), findsNothing);
@@ -1292,8 +1291,8 @@ void main() {
         ),
       );
 
-      // Tests run as Android, where glass falls back to a solid surface.
-      expect(find.byType(BackdropFilter), findsNothing);
+      // Liquid glass is active on Android too.
+      expect(find.byType(BackdropFilter), findsOneWidget);
       expect(find.text('Routes'), findsOneWidget);
       expect(find.text('Connect'), findsOneWidget);
       expect(find.text('Settings'), findsOneWidget);
@@ -4838,53 +4837,63 @@ void main() {
   );
 
   testWidgets(
-    'Glass blurs on desktop, turns solid on Android, and the lens follows the tab',
+    'Glass blurs on all platforms, turns solid under high contrast, and the lens follows the tab',
     (tester) async {
-      Future<void> pumpNav(int tab) => tester.pumpWidget(
-        MaterialApp(
-          theme: ChoriTheme.build(Brightness.dark),
-          home: Scaffold(
-            body: const StatusLight(status: LightStatus.on),
-            bottomNavigationBar: ChoriGlassBottomNav(
-              currentIndex: tab,
-              isConnected: true,
-              isScanning: false,
-              onChanged: (_) {},
+      Future<void> pumpNav(int tab, {bool highContrast = false}) =>
+          tester.pumpWidget(
+            MaterialApp(
+              theme: ChoriTheme.build(Brightness.dark),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(highContrast: highContrast),
+                child: child!,
+              ),
+              home: Scaffold(
+                body: const StatusLight(status: LightStatus.on),
+                bottomNavigationBar: ChoriGlassBottomNav(
+                  currentIndex: tab,
+                  isConnected: true,
+                  isScanning: false,
+                  onChanged: (_) {},
+                ),
+              ),
             ),
-          ),
-        ),
-      );
+          );
 
-      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-      try {
-        await pumpNav(1);
-        expect(find.byType(BackdropFilter), findsOneWidget);
-        expect(find.byType(GlassLens), findsOneWidget);
-        final lensOnConnect = tester.getRect(find.byType(GlassLens));
-        final connectRect = tester.getRect(
-          find.byKey(const ValueKey('nav_connect')),
-        );
-        expect(lensOnConnect.center.dx, closeTo(connectRect.center.dx, 1));
+      for (final platform in [TargetPlatform.android, TargetPlatform.windows]) {
+        debugDefaultTargetPlatformOverride = platform;
+        try {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await pumpNav(1);
+          expect(find.byType(BackdropFilter), findsOneWidget);
+          expect(find.byType(GlassLens), findsOneWidget);
+          final lensOnConnect = tester.getRect(find.byType(GlassLens));
+          final connectRect = tester.getRect(
+            find.byKey(const ValueKey('nav_connect')),
+          );
+          expect(lensOnConnect.center.dx, closeTo(connectRect.center.dx, 1));
 
-        // The lens slides to the new tab instead of jumping.
-        await pumpNav(2);
-        await tester.pump(const Duration(milliseconds: 200));
-        final midway = tester.getRect(find.byType(GlassLens)).center.dx;
-        final settingsRect = tester.getRect(
-          find.byKey(const ValueKey('nav_settings')),
-        );
-        expect(midway, greaterThan(connectRect.center.dx + 1));
-        expect(midway, lessThan(settingsRect.center.dx - 1));
-        await tester.pumpAndSettle();
-        expect(
-          tester.getRect(find.byType(GlassLens)).center.dx,
-          closeTo(settingsRect.center.dx, 1),
-        );
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
+          // The lens slides to the new tab instead of jumping.
+          await pumpNav(2);
+          await tester.pump(const Duration(milliseconds: 200));
+          final midway = tester.getRect(find.byType(GlassLens)).center.dx;
+          final settingsRect = tester.getRect(
+            find.byKey(const ValueKey('nav_settings')),
+          );
+          expect(midway, greaterThan(connectRect.center.dx + 1));
+          expect(midway, lessThan(settingsRect.center.dx - 1));
+          await tester.pumpAndSettle();
+          expect(
+            tester.getRect(find.byType(GlassLens)).center.dx,
+            closeTo(settingsRect.center.dx, 1),
+          );
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
       }
 
-      await pumpNav(1);
+      await pumpNav(1, highContrast: true);
       expect(find.byType(BackdropFilter), findsNothing);
     },
   );
@@ -6335,6 +6344,517 @@ void main() {
         );
       }
       await DesktopTrayService.instance.removeTrayIcon();
+    },
+  );
+
+  test('TunnelMode defaults to System VPN across models and storage', () {
+    expect(TunnelMode.fromWire(null), TunnelMode.tun);
+    expect(TunnelMode.fromWire(''), TunnelMode.tun);
+    expect(TunnelMode.fromWire('tun'), TunnelMode.tun);
+    expect(TunnelMode.fromWire('local_proxy'), TunnelMode.localProxy);
+    expect(TunnelMode.fromWire('system_proxy'), TunnelMode.systemProxy);
+
+    expect(const AppStateData().selectedMode, TunnelMode.tun);
+    expect(AppStateData.fromJson(const {}).selectedMode, TunnelMode.tun);
+    expect(
+      AppStateData.fromJson({'selectedMode': 'local_proxy'}).selectedMode,
+      TunnelMode.localProxy,
+    );
+
+    expect(const EngineStatus().mode, TunnelMode.tun);
+    expect(EngineStatus.fromJson(const {}).mode, TunnelMode.tun);
+  });
+
+  testWidgets(
+    'Mobile ConnectionDeck hides Mode picker and stretches Route picker; SettingsPage shows Mode',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(420, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      TunnelMode mode = TunnelMode.tun;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ChoriTheme.build(Brightness.dark),
+          home: Scaffold(
+            body: ConnectionDeck(
+              status: const EngineStatus(),
+              progress: const ScanProgress(),
+              selectedChain: null,
+              selectedMode: mode,
+              busyConnecting: false,
+              connectError: '',
+              showModePicker: false,
+              onModeChanged: (m) => mode = m,
+              onToggleConnect: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('route_mode_dropdown')), findsOneWidget);
+      expect(find.byKey(const ValueKey('tunnel_mode_dropdown')), findsNothing);
+      expect(find.text('Mode'), findsNothing);
+
+      final routeRect = tester.getRect(
+        find.byKey(const ValueKey('route_mode_dropdown')),
+      );
+      final powerRect = tester.getRect(
+        find.byKey(const ValueKey('power_connect_button')),
+      );
+      expect(routeRect.width, closeTo(powerRect.width, 1));
+
+      // Desktop SettingsPage omits Mode row; mobile SettingsPage shows it above Proxy port
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ChoriTheme.build(Brightness.dark),
+          home: Scaffold(
+            body: SettingsPage(
+              settings: const AppSettingsData(),
+              currentMode: mode,
+              showTunnelMode: false,
+              onModeChanged: (m) => mode = m,
+              onSave: (_, {bool immediate = true}) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('settings_tunnel_mode_dropdown')),
+        findsNothing,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ChoriTheme.build(Brightness.dark),
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                return SettingsPage(
+                  settings: const AppSettingsData(),
+                  currentMode: mode,
+                  showTunnelMode: true,
+                  onModeChanged: (m) => setState(() => mode = m),
+                  onSave: (_, {bool immediate = true}) {},
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('settings_tunnel_mode_dropdown')),
+        findsOneWidget,
+      );
+      expect(find.text('Mode'), findsOneWidget);
+      expect(find.text('System VPN'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Mode')).dy,
+        lessThan(tester.getTopLeft(find.text('Proxy port')).dy),
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('settings_tunnel_mode_dropdown')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Local Proxy').last);
+      await tester.pumpAndSettle();
+      expect(mode, TunnelMode.localProxy);
+      expect(find.text('Local Proxy'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Mobile ChoriConnectApp defaults Mode to System VPN, moves Mode to Settings, persists, and resets',
+    (WidgetTester tester) async {
+      await HttpOverrides.runWithHttpOverrides(() async {
+        final server = await tester.runAsync(
+          () => HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+        );
+        if (server == null) fail('failed to bind mock server');
+        server.idleTimeout = null;
+
+        final connectModes = <String>[];
+        server.listen((req) async {
+          final body = req.method == 'POST'
+              ? await utf8.decoder.bind(req).join()
+              : '';
+          if (req.uri.path == '/api/status') {
+            req.response
+              ..statusCode = HttpStatus.ok
+              ..headers.contentType = ContentType.json
+              ..write(jsonEncode({'connected': false, 'platform': 'android'}))
+              ..close();
+            return;
+          }
+          if (req.uri.path == '/api/main-config') {
+            req.response
+              ..statusCode = HttpStatus.ok
+              ..headers.contentType = ContentType.json
+              ..write(
+                jsonEncode({
+                  'id': 'm1',
+                  'protocol': 'vless',
+                  'remark': 'PL4 - Cloudflare',
+                  'address': 'tonami.exmpl.test',
+                  'port': 2087,
+                  'rawUri': kDefaultMainConfigUri,
+                }),
+              )
+              ..close();
+            return;
+          }
+          if (req.uri.path == '/api/sysproxy/reconcile') {
+            req.response
+              ..statusCode = HttpStatus.ok
+              ..headers.contentType = ContentType.json
+              ..write(jsonEncode({'ok': true}))
+              ..close();
+            return;
+          }
+          if (req.uri.path == '/api/connect') {
+            final payload = jsonDecode(body) as Map<String, dynamic>;
+            final m = (payload['mode'] as String?) ?? '';
+            connectModes.add(m);
+            req.response
+              ..statusCode = HttpStatus.ok
+              ..headers.contentType = ContentType.json
+              ..write(
+                jsonEncode({
+                  'connected': true,
+                  'mode': m,
+                  'activeChainId': payload['chainId'] ?? '',
+                  'platform': 'android',
+                }),
+              )
+              ..close();
+            return;
+          }
+          if (req.uri.path == '/api/events') {
+            req.response.headers.set('Content-Type', 'text/event-stream');
+            req.response.write(': ping\n\n');
+            await req.response.flush();
+            await req.response.close();
+            return;
+          }
+          req.response.statusCode = HttpStatus.notFound;
+          await req.response.close();
+        });
+
+        const bridge = ProxyChainItem(
+          index: 1,
+          label: 'Bridge 1',
+          hop: ConfigNode(
+            id: 'b1',
+            protocol: 'vless',
+            remark: 'DE-1',
+            address: '198.51.100.1',
+            port: 443,
+            rawUri: 'vless://x@198.51.100.1:443',
+          ),
+          hopDelayMs: 50,
+          chainDelayMs: 110,
+          speedBytesPerSec: 1024 * 1024,
+          testedAt: 1,
+        );
+
+        final storage = MemoryAppStorage(
+          const AppStateData(bridges: [bridge], selectedBridgeId: 'b1'),
+        );
+        final client = CoreClient(
+          DaemonEndpoint(port: server.port, token: 'tok'),
+        );
+        await tester.binding.setSurfaceSize(const Size(420, 720));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        await tester.pumpWidget(
+          ChoriConnectApp(
+            clientOverride: client,
+            storageOverride: storage,
+            isMobileOverride: true,
+          ),
+        );
+        for (int i = 0; i < 40; i++) {
+          await tester.pump(const Duration(milliseconds: 25));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+          if (find.text('Not connected').evaluate().isNotEmpty) break;
+        }
+
+        // Homepage has no Mode dropdown on mobile
+        expect(find.byKey(const ValueKey('route_mode_dropdown')), findsOneWidget);
+        expect(find.byKey(const ValueKey('tunnel_mode_dropdown')), findsNothing);
+
+        // Connecting uses default VPN mode ('tun')
+        await tester.tap(find.byKey(const ValueKey('power_connect_button')));
+        for (int i = 0; i < 40; i++) {
+          await tester.pump(const Duration(milliseconds: 25));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+          if (find.text('Connected').evaluate().isNotEmpty) break;
+        }
+        expect(connectModes, ['tun']);
+
+        // Open Settings -> Mode is there defaulting to System VPN; switch to Local Proxy
+        await tester.tap(find.byKey(const ValueKey('nav_settings')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('settings_tunnel_mode_dropdown')),
+          findsOneWidget,
+        );
+        expect(find.text('System VPN'), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(const ValueKey('settings_tunnel_mode_dropdown')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Local Proxy').last);
+        for (int i = 0; i < 40; i++) {
+          await tester.pump(const Duration(milliseconds: 25));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+          if (connectModes.length >= 2) {
+            final saved = await tester.runAsync(() => storage.load());
+            if (saved?.selectedMode == TunnelMode.localProxy) break;
+          }
+        }
+        expect(connectModes, ['tun', 'local_proxy']);
+        expect((await storage.load()).selectedMode, TunnelMode.localProxy);
+
+        // Reset to defaults restores System VPN ('tun')
+        final resetFinder = find.byKey(
+          const ValueKey('reset_default_settings_button'),
+        );
+        await tester.ensureVisible(resetFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(resetFinder);
+        for (int i = 0; i < 40; i++) {
+          await tester.pump(const Duration(milliseconds: 25));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+          if (connectModes.length >= 3) {
+            final saved = await tester.runAsync(() => storage.load());
+            if (saved?.selectedMode == TunnelMode.tun &&
+                find.text('System VPN').evaluate().isNotEmpty) {
+              break;
+            }
+          }
+        }
+        expect(connectModes, ['tun', 'local_proxy', 'tun']);
+        expect((await storage.load()).selectedMode, TunnelMode.tun);
+        expect(find.text('System VPN'), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() async {
+          client.dispose();
+          await server.close(force: true);
+        });
+      }, _PassthroughHttpOverrides());
+    },
+  );
+
+  testWidgets(
+    'ChoriConnectApp with startInTray defers UI updates until tray restores window',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(960, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await HttpOverrides.runWithHttpOverrides(() async {
+        final server = await tester.runAsync(
+          () => HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+        );
+        if (server == null) fail('failed to bind mock server');
+        server.idleTimeout = null;
+        HttpResponse? sseResp;
+        server.listen((req) async {
+          if (req.uri.path == '/api/status') {
+            req.response
+              ..statusCode = HttpStatus.ok
+              ..headers.contentType = ContentType.json
+              ..write(
+                jsonEncode({
+                  'connected': true,
+                  'mode': 'local_proxy',
+                  'activeChainId': 'c1',
+                  'activeLabel': 'Bridge 1',
+                  'platform': 'windows',
+                  'isElevated': true,
+                }),
+              )
+              ..close();
+            return;
+          }
+          if (req.uri.path == '/api/geodata/status') {
+            req.response
+              ..statusCode = HttpStatus.ok
+              ..headers.contentType = ContentType.json
+              ..write(jsonEncode({'hasGeoip': true, 'hasGeosite': true}))
+              ..close();
+            return;
+          }
+          if (req.uri.path == '/api/geodata/config') {
+            await req.drain<void>();
+            req.response
+              ..statusCode = HttpStatus.ok
+              ..headers.contentType = ContentType.json
+              ..write(jsonEncode({'hasGeoip': true, 'hasGeosite': true}))
+              ..close();
+            return;
+          }
+          if (req.uri.path == '/api/main-config') {
+            req.response
+              ..statusCode = HttpStatus.ok
+              ..headers.contentType = ContentType.json
+              ..write(
+                jsonEncode({
+                  'id': 'm1',
+                  'protocol': 'vless',
+                  'remark': 'PL4 - Cloudflare',
+                  'address': 'tonami.exmpl.test',
+                  'port': 2087,
+                  'rawUri': kDefaultMainConfigUri,
+                }),
+              )
+              ..close();
+            return;
+          }
+          if (req.uri.path == '/api/events') {
+            req.response.bufferOutput = false;
+            req.response.headers.contentType = ContentType(
+              'text',
+              'event-stream',
+              charset: 'utf-8',
+            );
+            req.response.write(': ping\n\n');
+            await req.response.flush();
+            sseResp = req.response;
+            return;
+          }
+          req.response
+            ..statusCode = HttpStatus.ok
+            ..headers.contentType = ContentType.json
+            ..write('{}')
+            ..close();
+        });
+
+        final storage = MemoryAppStorage(
+          const AppStateData(
+            bridges: [
+              ProxyChainItem(
+                index: 1,
+                label: 'Bridge 1',
+                hop: ConfigNode(
+                  id: 'c1',
+                  protocol: 'vless',
+                  remark: 'DE-Edge',
+                  address: '198.51.100.1',
+                  port: 443,
+                  rawUri: 'vless://x@198.51.100.1:443',
+                ),
+                hopDelayMs: 90,
+                chainDelayMs: 170,
+                testedAt: 1,
+              ),
+            ],
+            selectedBridgeId: 'c1',
+            selectedMode: TunnelMode.localProxy,
+          ),
+        );
+        final client = CoreClient(
+          DaemonEndpoint(port: server.port, token: 'tok'),
+        );
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(DesktopTrayService.channel, (
+          call,
+        ) async {
+          return null;
+        });
+        addTearDown(
+          () => messenger.setMockMethodCallHandler(
+            DesktopTrayService.channel,
+            null,
+          ),
+        );
+
+        await tester.pumpWidget(
+          ChoriConnectApp(
+            clientOverride: client,
+            storageOverride: storage,
+            isMobileOverride: false,
+            startInTray: true,
+          ),
+        );
+        for (int i = 0; i < 40; i++) {
+          await tester.pump(const Duration(milliseconds: 25));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+          if (sseResp != null &&
+              find.text('Connected').evaluate().isNotEmpty) {
+            break;
+          }
+        }
+        expect(sseResp, isNotNull);
+        expect(find.text('Connected'), findsOneWidget);
+
+        // Background SSE bandwidth update is deferred while hidden in tray.
+        await tester.runAsync(() async {
+          sseResp!.write(
+            'data: ${jsonEncode({
+              'type': 'status',
+              'payload': {
+                'connected': true,
+                'mode': 'local_proxy',
+                'activeChainId': 'c1',
+                'activeLabel': 'Bridge 1',
+                'platform': 'windows',
+                'uplinkBytesPerSec': 4096,
+                'downlinkBytesPerSec': 3145728,
+              },
+            })}\n\n',
+          );
+        });
+        for (int i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 25));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+        }
+        expect(find.text('3.00 MB/s'), findsNothing);
+
+        // Opening the window from tray flushes deferred updates immediately.
+        await tester.runAsync(
+          () => messenger.handlePlatformMessage(
+            DesktopTrayService.channel.name,
+            const StandardMethodCodec().encodeMethodCall(
+              const MethodCall('onWindowVisibilityChanged', true),
+            ),
+            (_) {},
+          ),
+        );
+        await tester.pump();
+        expect(find.text('3.00 MB/s'), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() async {
+          client.dispose();
+          await server.close(force: true);
+        });
+      }, _PassthroughHttpOverrides());
     },
   );
 }

@@ -111,11 +111,19 @@ class _RoutingPageState extends State<RoutingPage> {
   }
 
   void _deleteRule(int index) {
+    if (index < 0 ||
+        index >= _routing.rules.length ||
+        _routing.rules[index].isLockedBuiltin) {
+      return;
+    }
     final rules = List<RoutingRule>.of(_routing.rules)..removeAt(index);
     _commitRouting(_routing.copyWith(presetId: 'custom', rules: rules));
   }
 
   Future<void> _openRuleEditor({RoutingRule? existing, int? index}) async {
+    if (existing != null && existing.isLockedBuiltin) {
+      return;
+    }
     final result = await showDialog<_RuleEditorResult>(
       context: context,
       builder: (ctx) => _RuleEditorDialog(
@@ -450,6 +458,20 @@ class _RoutingPageState extends State<RoutingPage> {
                                     onReorder: _reorderRule,
                                     itemBuilder: (context, i) {
                                       final rule = _routing.rules[i];
+                                      if (rule.isLockedBuiltin) {
+                                        return _LockedSystemRuleRow(
+                                          key: ValueKey(
+                                            'routing_rule_${rule.id}',
+                                          ),
+                                          ruleId: rule.id,
+                                          title: rule.name,
+                                          subtitle: rule.summary,
+                                          action: rule.action,
+                                          enabled: rule.enabled,
+                                          onToggle: (v) => _toggleRule(i, v),
+                                          showBottomBorder: true,
+                                        );
+                                      }
                                       return _RuleRow(
                                         key: ValueKey('routing_rule_${rule.id}'),
                                         index: i,
@@ -1291,42 +1313,82 @@ class _RuleRow extends StatelessWidget {
 
 class _LockedSystemRuleRow extends StatelessWidget {
   const _LockedSystemRuleRow({
+    super.key,
     required this.title,
     required this.subtitle,
     required this.action,
+    this.ruleId,
+    this.enabled = true,
+    this.onToggle,
+    this.showBottomBorder = false,
   });
 
   final String title;
   final String subtitle;
   final RoutingAction action;
+  final String? ruleId;
+  final bool enabled;
+  final ValueChanged<bool>? onToggle;
+  final bool showBottomBorder;
 
   @override
   Widget build(BuildContext context) {
     final p = ChoriTheme.paletteOf(context);
     final textTheme = Theme.of(context).textTheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+    return Container(
+      padding: EdgeInsets.fromLTRB(16, 12, onToggle != null ? 12 : 16, 12),
+      decoration: showBottomBorder
+          ? BoxDecoration(
+              border: Border(bottom: BorderSide(color: glassFillEdge(context))),
+            )
+          : null,
       child: Row(
         children: [
-          Icon(Icons.lock_outline_rounded, size: 16, color: p.subtleInk),
+          Icon(
+            Icons.lock_outline_rounded,
+            key: ruleId != null ? ValueKey('lock_rule_$ruleId') : null,
+            size: 16,
+            color: p.subtleInk,
+          ),
           const SizedBox(width: 12),
-          _ActionBadge(action: action),
-          const SizedBox(width: 10),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: textTheme.bodyMedium?.copyWith(color: p.mutedInk),
-                ),
-                Text(
-                  subtitle,
-                  style: textTheme.bodySmall?.copyWith(color: p.subtleInk),
-                ),
-              ],
+            child: Opacity(
+              opacity: enabled ? 1.0 : 0.5,
+              child: Row(
+                children: [
+                  _ActionBadge(action: action),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: textTheme.bodyMedium?.copyWith(
+                            color: p.mutedInk,
+                          ),
+                        ),
+                        Text(
+                          subtitle,
+                          style: textTheme.bodySmall?.copyWith(
+                            color: p.subtleInk,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
+          if (onToggle != null) ...[
+            const SizedBox(width: 8),
+            Switch(
+              key: ruleId != null ? ValueKey('toggle_rule_$ruleId') : null,
+              value: enabled,
+              onChanged: onToggle,
+            ),
+          ],
         ],
       ),
     );
@@ -1887,7 +1949,8 @@ class _RuleEditorDialogState extends State<_RuleEditorDialog> {
               const SizedBox(height: 16),
               Row(
                 children: [
-                  if (widget.existing != null)
+                  if (widget.existing != null &&
+                      !widget.existing!.isLockedBuiltin)
                     TextButton.icon(
                       key: const ValueKey('delete_routing_rule_button'),
                       style: TextButton.styleFrom(foregroundColor: p.danger),

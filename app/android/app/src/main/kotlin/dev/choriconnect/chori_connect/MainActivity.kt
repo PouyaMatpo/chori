@@ -3,11 +3,13 @@ package dev.choriconnect.chori_connect
 import android.app.Activity
 import android.content.Intent
 import android.net.VpnService
+import android.system.Os
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     companion object {
@@ -15,6 +17,7 @@ class MainActivity : FlutterActivity() {
         private const val VPN_REQ_CODE = 4201
     }
 
+    private val bridgeExecutor = Executors.newSingleThreadExecutor()
     private var pendingVpnResult: MethodChannel.Result? = null
     private var pendingRequestJson: String? = null
 
@@ -24,11 +27,21 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "startDaemon" -> {
-                        try {
-                            val meta = MobileBridge.startDaemon(applicationContext)
-                            result.success(meta)
-                        } catch (e: Exception) {
-                            result.error("DAEMON_ERR", e.message, null)
+                        val dataDir = File(filesDir, "chori-connect").absolutePath
+                        bridgeExecutor.execute {
+                            try {
+                                Os.setenv("CHORI_DATA_DIR", dataDir, true)
+                                val meta = MobileBridge.startDaemon(applicationContext)
+                                runOnUiThread { result.success(meta) }
+                            } catch (e: Throwable) {
+                                runOnUiThread {
+                                    result.error(
+                                        "DAEMON_ERR",
+                                        e.message ?: e.javaClass.simpleName,
+                                        null
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -89,6 +102,11 @@ class MainActivity : FlutterActivity() {
                 res.error("VPN_DENIED", "User declined Android VPN permission", null)
             }
         }
+    }
+
+    override fun onDestroy() {
+        bridgeExecutor.shutdown()
+        super.onDestroy()
     }
 
     private fun startVpnServiceAndReply(reqJson: String, result: MethodChannel.Result) {

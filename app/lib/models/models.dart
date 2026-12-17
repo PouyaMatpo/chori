@@ -52,9 +52,10 @@ enum TunnelMode {
 
   static TunnelMode fromWire(String? value) {
     return switch (value) {
-      'tun' => TunnelMode.tun,
+      'local_proxy' => TunnelMode.localProxy,
       'system_proxy' => TunnelMode.systemProxy,
-      _ => TunnelMode.localProxy,
+      'tun' => TunnelMode.tun,
+      _ => TunnelMode.tun,
     };
   }
 }
@@ -436,7 +437,7 @@ class EngineStatus {
   const EngineStatus({
     this.connected = false,
     this.connecting = false,
-    this.mode = TunnelMode.localProxy,
+    this.mode = TunnelMode.tun,
     this.activeChainId = '',
     this.activeLabel = '',
     this.activeHopAddr = '',
@@ -735,6 +736,9 @@ class RoutingRule {
   final List<String> protocols;
   final bool systemPreset;
 
+  /// Built-in `"iran"` rule can be toggled on/off but cannot be edited or deleted.
+  bool get isLockedBuiltin => id == kDefaultIranRuleId;
+
   bool get hasProcessRule => processes.isNotEmpty;
 
   String get summary {
@@ -921,6 +925,12 @@ class RoutingConfig {
               .toList()
         : <RoutingRule>[];
     parsedRules = _migrateLegacyPresetRules(parsedRules);
+    if (!parsedRules.any((r) => r.id == kDefaultIranRuleId)) {
+      parsedRules = [
+        ...parsedRules,
+        kDefaultIranRule.copyWith(enabled: rawRules is! List),
+      ];
+    }
     final rawPresetId = (json['presetId'] as String?) ?? 'custom';
     final normalizedPresetId =
         rawPresetId == 'iran_direct' || rawPresetId.isEmpty
@@ -970,15 +980,10 @@ class RoutingConfig {
         if (!insertedIran) {
           insertedIran = true;
           merged.add(
-            RoutingRule(
-              id: 'default-iran',
-              name: 'iran',
+            kDefaultIranRule.copyWith(
               enabled:
                   (oldIranDom?.enabled ?? false) ||
                   (oldIranIp?.enabled ?? false),
-              action: RoutingAction.direct,
-              domains: const ['geosite:ir'],
-              ips: const ['geoip:ir'],
             ),
           );
         }
@@ -1150,18 +1155,20 @@ class RunningProcess {
 }
 
 
+const String kDefaultIranRuleId = 'default-iran';
+
+const RoutingRule kDefaultIranRule = RoutingRule(
+  id: kDefaultIranRuleId,
+  name: 'iran',
+  enabled: true,
+  action: RoutingAction.direct,
+  domains: ['geosite:ir'],
+  ips: ['geoip:ir'],
+);
+
 const RoutingConfig kDefaultIranDirectRouting = RoutingConfig(
   presetId: 'custom',
   domainStrategy: 'IPIfNonMatch',
   finalAction: RoutingAction.proxy,
-  rules: [
-    RoutingRule(
-      id: 'default-iran',
-      name: 'iran',
-      enabled: true,
-      action: RoutingAction.direct,
-      domains: ['geosite:ir'],
-      ips: ['geoip:ir'],
-    ),
-  ],
+  rules: [kDefaultIranRule],
 );

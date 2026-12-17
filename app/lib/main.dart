@@ -23,16 +23,24 @@ import 'widgets/glass_bottom_nav.dart';
 import 'widgets/routing_page.dart';
 import 'widgets/update_button.dart';
 
-void main() {
+void main(List<String> args) {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const ChoriConnectApp());
+  runApp(ChoriConnectApp(startInTray: args.contains('--startup')));
 }
 
 class ChoriConnectApp extends StatefulWidget {
-  const ChoriConnectApp({super.key, this.clientOverride, this.storageOverride});
+  const ChoriConnectApp({
+    super.key,
+    this.clientOverride,
+    this.storageOverride,
+    this.isMobileOverride,
+    this.startInTray = false,
+  });
 
   final CoreClient? clientOverride;
   final AppStorage? storageOverride;
+  final bool? isMobileOverride;
+  final bool startInTray;
 
   @override
   State<ChoriConnectApp> createState() => _ChoriConnectAppState();
@@ -58,6 +66,8 @@ class _ChoriConnectAppState extends State<ChoriConnectApp> {
       clientOverride: widget.clientOverride,
       storage: _storage,
       activationService: widget.clientOverride != null ? null : _activation,
+      isMobileOverride: widget.isMobileOverride,
+      startInTray: widget.startInTray,
     );
     return MaterialApp(
       title: kIsDevBuild ? 'chori DEV' : 'chori',
@@ -83,11 +93,15 @@ class HomeScreen extends StatefulWidget {
     required this.storage,
     this.clientOverride,
     this.activationService,
+    this.isMobileOverride,
+    this.startInTray = false,
   });
 
   final AppStorage storage;
   final CoreClient? clientOverride;
   final ActivationService? activationService;
+  final bool? isMobileOverride;
+  final bool startInTray;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -115,7 +129,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   EngineStatus _status = const EngineStatus();
   final ValueNotifier<EngineStatus> _statusNotifier =
       ValueNotifier<EngineStatus>(const EngineStatus());
-  bool _windowVisible = true;
+  late bool _windowVisible = !widget.startInTray;
   bool _dirtyWhileHidden = false;
   ScanProgress _progress = const ScanProgress();
   final ValueNotifier<ScanProgress> _progressNotifier =
@@ -148,7 +162,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   ProxyChainItem? _selectedCdn;
   ProxyChainItem? _selectedFragment;
 
-  TunnelMode _selectedMode = TunnelMode.localProxy;
+  TunnelMode _selectedMode = TunnelMode.tun;
   RouteMode _routeMode = RouteMode.auto;
   String _autoPreferredKind = '';
   bool _isFullScan = false;
@@ -207,6 +221,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _statusNotifier.addListener(_checkUpdateOnConnect);
     }
   }
+
+  bool get _isMobile =>
+      widget.isMobileOverride ?? (Platform.isAndroid || Platform.isIOS);
 
   // GitHub may only be reachable once the tunnel is up.
   void _checkUpdateOnConnect() {
@@ -2799,7 +2816,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _pendingParseMainConfig = _pendingParseMainConfig || mainConfigChanged;
     _pendingReconnectOnSettings =
         _pendingReconnectOnSettings ||
-        (_status.connected && connectionSettingChanged);
+        ((_status.connected || _connectInFlight) && connectionSettingChanged);
 
     if (!_pendingParseMainConfig && !_pendingReconnectOnSettings) {
       return;
@@ -2948,10 +2965,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _resetSettingsToDefaults() async {
     _settingsEffectTimer?.cancel();
     final prevSettings = _settings;
+    final prevMode = _selectedMode;
+    final bool resetMode = _isMobile && prevMode != TunnelMode.tun;
     setState(() {
       _settings = const AppSettingsData();
+      if (resetMode) {
+        _selectedMode = TunnelMode.tun;
+      }
       _clearConnectErrorLocked();
     });
+    if (resetMode) {
+      _routingUiTick.value++;
+    }
     _persistState();
     _syncTrayState();
 
@@ -2976,12 +3001,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         prevSettings.proxyPort != _settings.proxyPort ||
         prevSettings.allowLan != _settings.allowLan ||
         prevSettings.dnsServer != _settings.dnsServer ||
+        resetMode ||
         mainConfigChanged;
 
     _pendingParseMainConfig = _pendingParseMainConfig || mainConfigChanged;
     _pendingReconnectOnSettings =
         _pendingReconnectOnSettings ||
-        (_status.connected && connectionSettingChanged);
+        ((_status.connected || _connectInFlight) && connectionSettingChanged);
+
+    if (resetMode && !_status.connected && _client != null) {
+      unawaited(
+        _client!
+            .reconcileSystemProxy(
+              expectSystemProxy: false,
+              proxyPort: _settings.proxyPort,
+            )
+            .catchError((_) {}),
+      );
+    }
 
     if (_client != null &&
         prevSettings.geoDataConfig.toJson().toString() !=
@@ -3135,7 +3172,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
     }
 
-    if (shouldReconnect && mounted && !_disposed && _status.connected) {
+    if (shouldReconnect &&
+        mounted &&
+        !_disposed &&
+        (_status.connected || _connectInFlight)) {
       final target = _effectiveTarget;
       if (target != null) {
         await _connectBridge(
@@ -3452,6 +3492,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 _showingRouting = false;
               }),
               onOpenProxyPortSettings: _goToProxyPortSettings,
+              showModePicker: !_isMobile,
             ),
           ),
         ),
@@ -3509,6 +3550,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     focusProxyPortTrigger: _focusProxyPortTrigger,
                     geoStatus: _geoStatus,
                     currentMode: _selectedMode,
+                    onModeChanged: _onModeChanged,
+                    modeEnabled: !_busyConnecting,
+                    showTunnelMode: _isMobile,
                     onOpenRouting: _openRoutingPage,
                     onSave: _applySettings,
                     onResetDefaults: _resetSettingsToDefaults,

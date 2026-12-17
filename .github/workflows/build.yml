@@ -162,12 +162,21 @@ jobs:
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev desktop-file-utils xvfb
           mkdir -p private && printf '%s' "$BUILD_JSON" > private/build.json
           bash scripts/build_linux.sh --build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER" --dart-define=CHORI_VERSION="$VERSION"
-          bash scripts/package_linux.sh
+          bash scripts/package_linux.sh "$VERSION"
       - name: Smoke test
         run: |
           chmod +x dist/chori-linux.AppImage
           code=0
           timeout 15 xvfb-run -a dist/chori-linux.AppImage --appimage-extract-and-run || code=$?
+          test "$code" = 124
+
+          sudo apt-get install -y ./dist/chori-linux.deb
+          dpkg -s chori
+          desktop-file-validate /usr/share/applications/dev.choriconnect.chori_connect.desktop
+          test -x /usr/bin/chori
+          test -x /opt/chori/chori-core
+          code=0
+          timeout 15 xvfb-run -a /usr/bin/chori || code=$?
           test "$code" = 124
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

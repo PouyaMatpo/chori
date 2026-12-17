@@ -52,7 +52,10 @@ class SettingsPage extends StatelessWidget {
     this.onResetDefaults,
     this.focusProxyPortTrigger = 0,
     this.geoStatus,
-    this.currentMode = TunnelMode.localProxy,
+    this.currentMode = TunnelMode.tun,
+    this.onModeChanged,
+    this.modeEnabled = true,
+    this.showTunnelMode,
     this.onOpenRouting,
     this.onChangeCode,
     this.accountName,
@@ -66,6 +69,9 @@ class SettingsPage extends StatelessWidget {
   final int focusProxyPortTrigger;
   final GeoDataStatus? geoStatus;
   final TunnelMode currentMode;
+  final ValueChanged<TunnelMode>? onModeChanged;
+  final bool modeEnabled;
+  final bool? showTunnelMode;
   final VoidCallback? onOpenRouting;
 
   @override
@@ -90,6 +96,9 @@ class SettingsPage extends StatelessWidget {
       geoDataConfig: settings.geoDataConfig,
       geoStatus: geoStatus,
       currentMode: currentMode,
+      onModeChanged: onModeChanged,
+      modeEnabled: modeEnabled,
+      showTunnelMode: showTunnelMode,
       onOpenRouting: onOpenRouting,
       onChangeCode: onChangeCode,
       accountName: accountName,
@@ -192,7 +201,10 @@ class _SettingsForm extends StatefulWidget {
     this.routing,
     this.geoDataConfig,
     this.geoStatus,
-    this.currentMode = TunnelMode.localProxy,
+    this.currentMode = TunnelMode.tun,
+    this.onModeChanged,
+    this.modeEnabled = true,
+    this.showTunnelMode,
     this.onOpenRouting,
     this.onResetDefaults,
     this.onChangeCode,
@@ -222,6 +234,9 @@ class _SettingsForm extends StatefulWidget {
   final GeoDataConfig? geoDataConfig;
   final GeoDataStatus? geoStatus;
   final TunnelMode currentMode;
+  final ValueChanged<TunnelMode>? onModeChanged;
+  final bool modeEnabled;
+  final bool? showTunnelMode;
   final VoidCallback? onOpenRouting;
   final void Function(SourceSettingsResult result, {bool immediate}) onSubmit;
   final VoidCallback? onResetDefaults;
@@ -548,7 +563,9 @@ class _SettingsFormState extends State<_SettingsForm> {
     final p = ChoriTheme.paletteOf(context);
     final textTheme = Theme.of(context).textTheme;
 
-    final bool showCloseBehavior = !Platform.isAndroid && !Platform.isIOS;
+    final bool isMobile = Platform.isAndroid || Platform.isIOS;
+    final bool showCloseBehavior = !isMobile;
+    final bool showTunnelMode = widget.showTunnelMode ?? isMobile;
     ValueChanged<String>? onText() =>
         _isAutoSave ? (_) => _onTextChanged() : null;
 
@@ -607,6 +624,71 @@ class _SettingsFormState extends State<_SettingsForm> {
         _Group(
           title: 'Connection',
           children: [
+            if (showTunnelMode)
+              _PlainRow(
+                label: 'Mode',
+                trailing: PopupMenuButton<TunnelMode>(
+                  key: const ValueKey('settings_tunnel_mode_dropdown'),
+                  enabled: widget.modeEnabled && widget.onModeChanged != null,
+                  tooltip: '',
+                  initialValue: widget.currentMode,
+                  position: PopupMenuPosition.under,
+                  constraints: const BoxConstraints(
+                    minWidth: 200,
+                    maxWidth: 260,
+                  ),
+                  color: Colors.transparent,
+                  surfaceTintColor: Colors.transparent,
+                  shadowColor: Colors.transparent,
+                  elevation: 0,
+                  menuPadding: EdgeInsets.zero,
+                  shape: kGlassMenuShape,
+                  onSelected: (mode) => widget.onModeChanged?.call(mode),
+                  itemBuilder: (context) => [
+                    GlassMenu<TunnelMode>(
+                      items: [
+                        for (final m in TunnelMode.values)
+                          GlassMenuOption<TunnelMode>(
+                            value: m,
+                            label: m.label,
+                            icon: _tunnelModeIcon(m),
+                            selected: m == widget.currentMode,
+                          ),
+                      ],
+                    ),
+                  ],
+                  child: MouseRegion(
+                    cursor: (widget.modeEnabled && widget.onModeChanged != null)
+                        ? SystemMouseCursors.click
+                        : SystemMouseCursors.basic,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            widget.currentMode.label,
+                            style: textTheme.bodyMedium?.copyWith(
+                              color: widget.modeEnabled
+                                  ? p.mutedInk
+                                  : p.subtleInk,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 18,
+                            color: p.subtleInk,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             _InputRow(
               key: _proxyPortRowKey,
               label: 'Proxy port',
@@ -955,6 +1037,12 @@ String _appVersionLabel() {
 String _closeLabel(CloseButtonBehavior b) => switch (b) {
   CloseButtonBehavior.minimizeToTray => 'Hide to tray',
   CloseButtonBehavior.exitApp => 'Quit',
+};
+
+IconData _tunnelModeIcon(TunnelMode m) => switch (m) {
+  TunnelMode.localProxy => Icons.apps_rounded,
+  TunnelMode.systemProxy => Icons.settings_ethernet_rounded,
+  TunnelMode.tun => Icons.vpn_lock_rounded,
 };
 
 /// A titled card whose rows are split by hairlines.

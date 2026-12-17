@@ -149,8 +149,13 @@ void DeleteStartupApprovedOverride() {
 
 }  // namespace
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project,
+                             bool start_in_tray)
+    : project_(project), start_in_tray_(start_in_tray) {
+  if (start_in_tray_) {
+    window_visible_ = false;
+  }
+}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -216,9 +221,13 @@ bool FlutterWindow::OnCreate() {
   ::SetTimer(GetHandle(), kPromoteTrayTimerId, 1000, nullptr);
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
-    if (HWND hwnd = this->GetHandle()) {
-      ::SetForegroundWindow(hwnd);
+    if (start_in_tray_) {
+      this->NotifyWindowVisibilityChanged(false);
+    } else {
+      this->Show();
+      if (HWND hwnd = this->GetHandle()) {
+        ::SetForegroundWindow(hwnd);
+      }
     }
   });
 
@@ -429,7 +438,7 @@ bool FlutterWindow::SetRunAtStartup(bool enabled, std::string* error_message) {
     }
     std::wstring args = std::wstring(L"/Create /TN \"") + kStartupTaskName +
                         L"\" /TR \"\\\"" + exe_path +
-                        L"\\\"\" /SC ONLOGON /RL HIGHEST /F";
+                        L"\\\" --startup\" /SC ONLOGON /RL HIGHEST /F";
     DWORD code = 1;
     if (!RunSchtasksHidden(args, &code)) {
       if (error_message) {

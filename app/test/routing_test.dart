@@ -332,4 +332,97 @@ void main() {
     await tester.pump();
     expect(backed, isTrue);
   });
+
+  testWidgets('Builtin iran rule is locked against edit/delete and only toggles on/off', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(720, 820));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    RoutingConfig routing = RoutingConfig.defaultIranDirect();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ChoriTheme.build(Brightness.dark),
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) {
+              return RoutingPage(
+                routing: routing,
+                geoDataConfig: const GeoDataConfig(),
+                geoStatus: const GeoDataStatus(hasGeoip: true, hasGeosite: true),
+                currentMode: TunnelMode.tun,
+                onRoutingChanged: (next) => setState(() => routing = next),
+                onGeoConfigChanged: (_) {},
+                onUpdateGeoNow: () async {},
+                onFetchProcesses: () async => const [],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byKey(const ValueKey('lock_rule_default-iran')), findsOneWidget);
+    expect(find.byKey(const ValueKey('drag_rule_default-iran')), findsNothing);
+
+    // Uses the same locked layout as Local & Everything Else:
+    // [Lock] [DIRECT] [iran / summary] [Switch]
+    final iranRowFinder = find.byKey(const ValueKey('routing_rule_default-iran'));
+    final lockLeft = tester
+        .getTopLeft(find.byKey(const ValueKey('lock_rule_default-iran')))
+        .dx;
+    final badgeFinder = find.descendant(
+      of: iranRowFinder,
+      matching: find.text('DIRECT'),
+    );
+    final badgeRight = tester.getTopRight(badgeFinder).dx;
+    final titleLeft = tester.getTopLeft(find.text('iran')).dx;
+    final switchLeft = tester
+        .getTopLeft(find.byKey(const ValueKey('toggle_rule_default-iran')))
+        .dx;
+    expect(lockLeft, lessThan(tester.getTopLeft(badgeFinder).dx));
+    expect(badgeRight, lessThan(titleLeft));
+    expect(titleLeft, lessThan(switchLeft));
+
+    // Tapping the iran row does not open the edit/delete dialog.
+    await tester.tap(find.byKey(const ValueKey('routing_rule_default-iran')));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.byKey(const ValueKey('delete_routing_rule_button')), findsNothing);
+
+    // Switch still toggles the iran rule off and back on.
+    await tester.tap(find.byKey(const ValueKey('toggle_rule_default-iran')));
+    await tester.pumpAndSettle();
+    expect(routing.rules.length, 1);
+    expect(routing.rules.first.id, kDefaultIranRuleId);
+    expect(routing.rules.first.enabled, isFalse);
+
+    await tester.tap(find.byKey(const ValueKey('toggle_rule_default-iran')));
+    await tester.pumpAndSettle();
+    expect(routing.rules.first.enabled, isTrue);
+  });
+
+  test('RoutingConfig.fromJson restores missing default-iran rule as disabled', () {
+    final restored = RoutingConfig.fromJson({
+      'presetId': 'custom',
+      'domainStrategy': 'IPIfNonMatch',
+      'finalAction': 'proxy',
+      'rules': [
+        {
+          'id': 'user-1',
+          'name': 'Work',
+          'enabled': true,
+          'action': 'direct',
+          'domains': ['company.com'],
+        },
+      ],
+    });
+
+    expect(restored.rules.length, 2);
+    expect(restored.rules[0].id, 'user-1');
+    expect(restored.rules[1].id, kDefaultIranRuleId);
+    expect(restored.rules[1].name, 'iran');
+    expect(restored.rules[1].enabled, isFalse);
+  });
 }

@@ -36,9 +36,9 @@ bool ActivateExistingInstance() {
   return true;
 }
 
-bool HasRelaunchArg(const std::vector<std::string>& args) {
+bool HasArg(const std::vector<std::string>& args, const char* flag) {
   for (const auto& arg : args) {
-    if (arg == "--relaunch") {
+    if (arg == flag) {
       return true;
     }
   }
@@ -51,14 +51,17 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
-  const bool wait_for_relaunch = HasRelaunchArg(command_line_arguments);
+  const bool wait_for_relaunch = HasArg(command_line_arguments, "--relaunch");
+  const bool start_in_tray = HasArg(command_line_arguments, "--startup");
 
   HANDLE single_instance_mutex =
       ::CreateMutexW(nullptr, TRUE, kSingleInstanceMutexName);
   bool owns_mutex = false;
   if (!single_instance_mutex) {
     if (::GetLastError() == ERROR_ACCESS_DENIED) {
-      (void)ActivateExistingInstance();
+      if (!start_in_tray) {
+        (void)ActivateExistingInstance();
+      }
       return EXIT_SUCCESS;
     }
   } else if (::GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -67,6 +70,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
       const DWORD wait_res =
           ::WaitForSingleObject(single_instance_mutex, 5000);
       acquired = (wait_res == WAIT_OBJECT_0 || wait_res == WAIT_ABANDONED);
+    } else if (start_in_tray) {
+      ::CloseHandle(single_instance_mutex);
+      return EXIT_SUCCESS;
     } else if (!ActivateExistingInstance()) {
       // The old instance is exiting: wait for it instead of silently
       // quitting, so a single click after Quit still opens the app.
@@ -105,7 +111,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
-  FlutterWindow window(project);
+  FlutterWindow window(project, start_in_tray);
   if (!window.CreateRestored(L"chori")) {
     ::CoUninitialize();
     if (single_instance_mutex) {

@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
@@ -10,11 +9,10 @@ import '../theme/app_theme.dart';
 /// What the window's status light shows.
 enum LightStatus { off, finding, on, blocked }
 
-/// Glass is translucent only where the platform can afford it and the user
-/// has not asked for more contrast. Everywhere else it is a solid surface.
+/// Glass is translucent on all platforms unless the user asked for more
+/// contrast, in which case it falls back to a solid surface.
 bool glassIsSolid(BuildContext context) {
-  return defaultTargetPlatform == TargetPlatform.android ||
-      MediaQuery.highContrastOf(context);
+  return MediaQuery.highContrastOf(context);
 }
 
 /// Secondary text on glass. The usual secondary grey drops below 4.5:1 once

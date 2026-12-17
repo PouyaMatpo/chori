@@ -54,6 +54,7 @@ class ConnectionDeck extends StatelessWidget {
     this.onGoToScan,
     this.onGoToSettings,
     this.onOpenProxyPortSettings,
+    this.showModePicker,
   });
 
   final EngineStatus status;
@@ -97,6 +98,7 @@ class ConnectionDeck extends StatelessWidget {
   final VoidCallback? onGoToScan;
   final VoidCallback? onGoToSettings;
   final VoidCallback? onOpenProxyPortSettings;
+  final bool? showModePicker;
 
   String _configPresetLabel() {
     return switch (MainConfigPreset.fromUri(mainConfigUri)) {
@@ -285,6 +287,24 @@ class ConnectionDeck extends StatelessWidget {
     final int? conflictPort = showError
         ? extractPortConflict(connectError)
         : null;
+
+    final bool showMode = showModePicker ?? !(Platform.isAndroid || Platform.isIOS);
+    final routePicker = _ModePicker<RouteMode>(
+      pickerKey: const ValueKey('route_mode_dropdown'),
+      caption: 'Route',
+      value: selectedRouteMode,
+      values: RouteMode.values,
+      labelOf: (m) => m.label,
+      iconOf: (m) => switch (m) {
+        RouteMode.auto => Icons.speed_rounded,
+        RouteMode.cdn => Icons.cloud_outlined,
+        RouteMode.fragment => Icons.call_split_rounded,
+        RouteMode.bridge => Icons.link_rounded,
+      },
+      hintOf: (m) => m == RouteMode.auto ? 'Recommended' : null,
+      enabled: !busyConnecting,
+      onSelected: onRouteModeChanged,
+    );
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -541,60 +561,42 @@ class ConnectionDeck extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                flex: 10,
-                                child: _ModePicker<RouteMode>(
-                                  pickerKey: const ValueKey(
-                                    'route_mode_dropdown',
+                          if (showMode)
+                            Row(
+                              children: [
+                                Expanded(flex: 10, child: routePicker),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  flex: 13,
+                                  child: _ModePicker<TunnelMode>(
+                                    pickerKey: const ValueKey(
+                                      'tunnel_mode_dropdown',
+                                    ),
+                                    caption: 'Mode',
+                                    value: selectedMode,
+                                    values: TunnelMode.values,
+                                    labelOf: (m) => m.label,
+                                    iconOf: (m) => switch (m) {
+                                      TunnelMode.localProxy =>
+                                        Icons.apps_rounded,
+                                      TunnelMode.systemProxy =>
+                                        Icons.settings_ethernet_rounded,
+                                      TunnelMode.tun => Icons.vpn_lock_rounded,
+                                    },
+                                    enabled: !busyConnecting,
+                                    onSelected: onModeChanged,
+                                    footerLabel: 'Proxy Port',
+                                    footerHint: '$proxyPort',
+                                    footerIcon: Icons.tune_rounded,
+                                    onFooterSelected:
+                                        onOpenProxyPortSettings ??
+                                        onGoToSettings,
                                   ),
-                                  caption: 'Route',
-                                  value: selectedRouteMode,
-                                  values: RouteMode.values,
-                                  labelOf: (m) => m.label,
-                                  iconOf: (m) => switch (m) {
-                                    RouteMode.auto => Icons.speed_rounded,
-                                    RouteMode.cdn => Icons.cloud_outlined,
-                                    RouteMode.fragment =>
-                                      Icons.call_split_rounded,
-                                    RouteMode.bridge => Icons.link_rounded,
-                                  },
-                                  hintOf: (m) => m == RouteMode.auto
-                                      ? 'Recommended'
-                                      : null,
-                                  enabled: !busyConnecting,
-                                  onSelected: onRouteModeChanged,
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                flex: 13,
-                                child: _ModePicker<TunnelMode>(
-                                  pickerKey: const ValueKey(
-                                    'tunnel_mode_dropdown',
-                                  ),
-                                  caption: 'Mode',
-                                  value: selectedMode,
-                                  values: TunnelMode.values,
-                                  labelOf: (m) => m.label,
-                                  iconOf: (m) => switch (m) {
-                                    TunnelMode.localProxy => Icons.apps_rounded,
-                                    TunnelMode.systemProxy =>
-                                      Icons.settings_ethernet_rounded,
-                                    TunnelMode.tun => Icons.vpn_lock_rounded,
-                                  },
-                                  enabled: !busyConnecting,
-                                  onSelected: onModeChanged,
-                                  footerLabel: 'Proxy Port',
-                                  footerHint: '$proxyPort',
-                                  footerIcon: Icons.tune_rounded,
-                                  onFooterSelected:
-                                      onOpenProxyPortSettings ?? onGoToSettings,
-                                ),
-                              ),
-                            ],
-                          ),
+                              ],
+                            )
+                          else
+                            routePicker,
                           const SizedBox(height: 8),
                           _MainActionButton(
                             busy: busyConnecting,

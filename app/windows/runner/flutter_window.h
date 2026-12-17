@@ -16,7 +16,8 @@
 class FlutterWindow : public Win32Window {
  public:
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
-  explicit FlutterWindow(const flutter::DartProject& project);
+  explicit FlutterWindow(const flutter::DartProject& project,
+                         bool start_in_tray = false);
   virtual ~FlutterWindow();
 
   // Creates and positions the window using persisted placement and active
@@ -79,12 +80,13 @@ class FlutterWindow : public Win32Window {
   bool has_normal_bounds_ = false;
   bool is_maximized_ = false;
   bool window_state_dirty_ = false;
+  bool start_in_tray_ = false;
   bool window_visible_ = true;
   bool placement_tracking_ready_ = false;
   bool suppress_dpi_change_move_ = false;
   chori_window::WindowBounds last_normal_bounds_{};
   std::wstring window_state_path_;
-  std::string tunnel_mode_ = "local_proxy";
+  std::string tunnel_mode_ = "tun";
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

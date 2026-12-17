@@ -189,7 +189,7 @@ class AppStateData {
     this.selectedBridgeId = '',
     this.selectedCdnId = '',
     this.selectedFragmentId = '',
-    this.selectedMode = TunnelMode.localProxy,
+    this.selectedMode = TunnelMode.tun,
     this.selectedRouteMode = RouteMode.auto,
     this.autoPreferredKind = '',
     this.wasConnected = false,
