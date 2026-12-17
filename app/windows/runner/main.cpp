@@ -12,11 +12,24 @@ constexpr wchar_t kSingleInstanceMutexName[] =
 constexpr wchar_t kActivateExistingWindowMsg[] =
     L"ChoriConnectActivateExistingWindow";
 
+// The title shows live speeds while connected, so match the marker the window
+// sets on itself. Titles only find versions that do not set it.
+BOOL CALLBACK FindMarkedWindow(HWND hwnd, LPARAM result) {
+  if (!::GetPropW(hwnd, kMainWindowProp)) {
+    return TRUE;
+  }
+  *reinterpret_cast<HWND*>(result) = hwnd;
+  return FALSE;
+}
+
 // Returns false when no window exists, which means the previous instance is
 // still shutting down (stopping the core) and has nothing left to show.
 bool ActivateExistingInstance() {
-  HWND existing =
-      ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"chori");
+  HWND existing = nullptr;
+  ::EnumWindows(FindMarkedWindow, reinterpret_cast<LPARAM>(&existing));
+  if (!existing) {
+    existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"chori");
+  }
   if (!existing) {
     existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"chori DEV");
   }

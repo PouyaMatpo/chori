@@ -263,9 +263,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  // The status light reads many fields, so keep the Windows icon in step with
+  // every change instead of at each place that could move it.
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _syncTrayState();
+  }
+
   void _scheduleUiRefresh({bool coalesce = false}) {
     if (!_windowVisible) {
       _dirtyWhileHidden = true;
+      _syncTrayState();
       return;
     }
     if (coalesce) {
@@ -433,6 +442,38 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         connected: _status.connected,
         killSwitchLocked: _status.killSwitchLocked,
         isDev: kIsDevBuild,
+        badge: _trayBadge,
+      ),
+    );
+    _syncTrayHoverText();
+  }
+
+  TrayBadge get _trayBadge => switch (_lightStatus) {
+    LightStatus.off => TrayBadge.off,
+    LightStatus.finding => TrayBadge.finding,
+    LightStatus.blocked => TrayBadge.blocked,
+    LightStatus.on =>
+      _status.mode == TunnelMode.tun ? TrayBadge.vpn : TrayBadge.proxy,
+  };
+
+  void _syncTrayHoverText() {
+    const name = kIsDevBuild ? 'chori DEV' : 'chori';
+    final light = _lightStatus;
+    final speeds =
+        '↓ ${formatBandwidth(_status.downlinkBytesPerSec)}  '
+        '↑ ${formatBandwidth(_status.uplinkBytesPerSec)}';
+    final state = switch (light) {
+      LightStatus.off => 'Not connected',
+      LightStatus.finding =>
+        _busyConnecting ? 'Connecting' : 'Finding a route',
+      LightStatus.blocked => 'Traffic blocked',
+      LightStatus.on => '${_status.mode.label}\n$speeds',
+    };
+    unawaited(
+      DesktopTrayService.instance.setHoverText(
+        // Speeds first: Windows cuts long titles at the end.
+        title: light == LightStatus.on ? '$speeds - $name' : name,
+        tooltip: '$name - $state',
       ),
     );
   }

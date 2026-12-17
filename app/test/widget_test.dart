@@ -3937,10 +3937,14 @@ void main() {
 
         HttpResponse? sseResp;
         final List<String> traySyncs = [];
+        final List<Map<dynamic, dynamic>> hoverTexts = [];
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(DesktopTrayService.channel, (call) async {
               if (call.method == 'syncState') {
                 traySyncs.add(jsonEncode(call.arguments));
+              }
+              if (call.method == 'setHoverText') {
+                hoverTexts.add(call.arguments as Map<dynamic, dynamic>);
               }
               return null;
             });
@@ -4028,6 +4032,12 @@ void main() {
         expect(sseResp, isNotNull);
         expect(find.text('2.0 KB/s'), findsOneWidget);
         final initialTrayCount = traySyncs.length;
+        expect(jsonDecode(traySyncs.last)['badge'], 'proxy');
+        expect(hoverTexts.last['title'], '↓ 2.0 KB/s  ↑ 1.0 KB/s - chori');
+        expect(
+          hoverTexts.last['tooltip'],
+          'chori - Local Proxy\n↓ 2.0 KB/s  ↑ 1.0 KB/s',
+        );
 
         // Bandwidth-only SSE status update updates bandwidth without redundant tray sync.
         await tester.runAsync(() async {
@@ -4048,6 +4058,7 @@ void main() {
         }
         expect(find.text('1.00 MB/s'), findsOneWidget);
         expect(traySyncs.length, initialTrayCount);
+        expect(hoverTexts.last['title'], '↓ 1.00 MB/s  ↑ 4.0 KB/s - chori');
 
         // Hide window -> bandwidth updates pause until restored.
         final messenger =
@@ -4079,6 +4090,48 @@ void main() {
         }
         expect(find.text('1.00 MB/s'), findsOneWidget);
         expect(find.text('2.00 MB/s'), findsNothing);
+        // The icons stay visible, so they keep updating.
+        expect(hoverTexts.last['title'], '↓ 2.00 MB/s  ↑ 8.0 KB/s - chori');
+
+        for (final (status, badge, tooltip) in [
+          (
+            {'connected': true, 'mode': 'tun', 'activeChainId': 'c1'},
+            'vpn',
+            'chori - System VPN\n↓ 0 B/s  ↑ 0 B/s',
+          ),
+          (
+            {'connected': false, 'killSwitchLocked': true},
+            'blocked',
+            'chori - Traffic blocked',
+          ),
+          ({'connected': false}, 'off', 'chori - Not connected'),
+          (
+            {
+              'connected': true,
+              'mode': 'local_proxy',
+              'activeChainId': 'c1',
+              'uplinkBytesPerSec': 8192,
+              'downlinkBytesPerSec': 2097152,
+            },
+            'proxy',
+            'chori - Local Proxy\n↓ 2.00 MB/s  ↑ 8.0 KB/s',
+          ),
+        ]) {
+          await tester.runAsync(() async {
+            sseResp!.write(
+              'data: ${jsonEncode({'type': 'status', 'payload': status})}\n\n',
+            );
+          });
+          for (int i = 0; i < 30; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 20)),
+            );
+            await tester.pump();
+            if (hoverTexts.last['tooltip'] == tooltip) break;
+          }
+          expect(hoverTexts.last['tooltip'], tooltip);
+          expect(jsonDecode(traySyncs.last)['badge'], badge);
+        }
 
         // Restore window -> latest deferred bandwidth flushes immediately.
         await tester.runAsync(

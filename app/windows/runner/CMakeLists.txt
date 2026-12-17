@@ -9,6 +9,7 @@ project(runner LANGUAGES CXX)
 add_executable(${BINARY_NAME} WIN32
   "flutter_window.cpp"
   "main.cpp"
+  "status_badge.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "window_placement.cpp"

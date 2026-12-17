@@ -10,6 +10,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "resource.h"
+#include "utils.h"
 
 namespace {
 
@@ -217,6 +218,14 @@ bool FlutterWindow::OnCreate() {
     ::ChangeWindowMessageFilterEx(GetHandle(), activate_instance_msg_,
                                    MSGFLT_ALLOW, nullptr);
   }
+  ::SetPropW(GetHandle(), kMainWindowProp, reinterpret_cast<HANDLE>(1));
+  // Explorer runs without admin rights, so its message must be let through.
+  taskbar_button_created_msg_ =
+      ::RegisterWindowMessageW(L"TaskbarButtonCreated");
+  if (taskbar_button_created_msg_ != 0) {
+    ::ChangeWindowMessageFilterEx(GetHandle(), taskbar_button_created_msg_,
+                                   MSGFLT_ALLOW, nullptr);
+  }
   AddTrayIcon();
   ::SetTimer(GetHandle(), kPromoteTrayTimerId, 1000, nullptr);
 
@@ -253,6 +262,13 @@ void FlutterWindow::OnDestroy() {
     }
   }
   RemoveTrayIcon();
+  if (hwnd) {
+    ::RemovePropW(hwnd, kMainWindowProp);
+  }
+  if (taskbar_) {
+    taskbar_->Release();
+    taskbar_ = nullptr;
+  }
   if (tray_icon_) {
     ::DestroyIcon(tray_icon_);
     tray_icon_ = nullptr;
@@ -302,23 +318,10 @@ void FlutterWindow::SetupTrayChannel() {
                 minimize_to_tray_ = (*s != "exit_app");
               }
             }
-            auto conn_it = args->find(flutter::EncodableValue("connected"));
-            bool tooltip_dirty = false;
-            if (conn_it != args->end()) {
-              if (const auto* b = std::get_if<bool>(&conn_it->second)) {
-                if (connected_ != *b) {
-                  connected_ = *b;
-                  tooltip_dirty = true;
-                }
-              }
-            }
-            auto ks_it = args->find(flutter::EncodableValue("killSwitchLocked"));
-            if (ks_it != args->end()) {
-              if (const auto* b = std::get_if<bool>(&ks_it->second)) {
-                if (kill_switch_locked_ != *b) {
-                  kill_switch_locked_ = *b;
-                  tooltip_dirty = true;
-                }
+            auto badge_it = args->find(flutter::EncodableValue("badge"));
+            if (badge_it != args->end()) {
+              if (const auto* b = std::get_if<std::string>(&badge_it->second)) {
+                SetBadge(StatusBadgeFromName(*b));
               }
             }
             auto dev_it = args->find(flutter::EncodableValue("isDev"));
@@ -326,15 +329,9 @@ void FlutterWindow::SetupTrayChannel() {
               if (const auto* b = std::get_if<bool>(&dev_it->second)) {
                 if (is_dev_ != *b) {
                   is_dev_ = *b;
-                  tooltip_dirty = true;
-                  if (HWND hwnd = GetHandle()) {
-                    ::SetWindowTextW(hwnd, is_dev_ ? L"chori DEV" : L"chori");
-                  }
+                  SetHoverText(AppName(), AppName());
                 }
               }
-            }
-            if (tooltip_dirty) {
-              UpdateTrayTooltip();
             }
           }
           result->Success();
@@ -349,10 +346,7 @@ void FlutterWindow::SetupTrayChannel() {
               if (const auto* b = std::get_if<bool>(&dev_it->second)) {
                 if (is_dev_ != *b) {
                   is_dev_ = *b;
-                  if (HWND hwnd = GetHandle()) {
-                    ::SetWindowTextW(hwnd, is_dev_ ? L"chori DEV" : L"chori");
-                  }
-                  UpdateTrayTooltip();
+                  SetHoverText(AppName(), AppName());
                 }
               }
             }
@@ -360,8 +354,27 @@ void FlutterWindow::SetupTrayChannel() {
           result->Success();
           return;
         }
+        if (call.method_name() == "setHoverText") {
+          const auto* args =
+              std::get_if<flutter::EncodableMap>(call.arguments());
+          if (args) {
+            auto text = [args](const char* key) {
+              auto it = args->find(flutter::EncodableValue(key));
+              const auto* s = it == args->end()
+                                  ? nullptr
+                                  : std::get_if<std::string>(&it->second);
+              return s ? Utf16FromUtf8(*s) : std::wstring();
+            };
+            SetHoverText(text("title"), text("tooltip"));
+          }
+          result->Success();
+          return;
+        }
         if (call.method_name() == "removeTrayIcon") {
           RemoveTrayIcon();
+          // After a log out the window stays open with nothing connected.
+          SetBadge(StatusBadge::kOff);
+          SetHoverText(AppName(), AppName());
           result->Success();
           return;
         }
@@ -457,16 +470,28 @@ bool FlutterWindow::SetRunAtStartup(bool enabled, std::string* error_message) {
   return true;
 }
 
+std::wstring FlutterWindow::AppName() const {
+  return is_dev_ ? L"chori DEV" : L"chori";
+}
+
 void FlutterWindow::AddTrayIcon() {
+  tray_added_ = SendTrayIcon(NIM_ADD) || SendTrayIcon(NIM_MODIFY);
+}
+
+bool FlutterWindow::SendTrayIcon(DWORD action) {
   HWND hwnd = GetHandle();
   if (!hwnd) {
-    return;
+    return false;
   }
-  if (!tray_icon_) {
-    tray_icon_ = static_cast<HICON>(::LoadImageW(
-        ::GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
-        ::GetSystemMetrics(SM_CXSMICON), ::GetSystemMetrics(SM_CYSMICON),
-        LR_DEFAULTCOLOR));
+  const int size = ::GetSystemMetrics(SM_CXSMICON);
+  HICON base = static_cast<HICON>(
+      ::LoadImageW(::GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON),
+                   IMAGE_ICON, size, size, LR_DEFAULTCOLOR));
+  HICON icon = CreateBadgedIcon(base, size, badge_);
+  if (!icon) {
+    icon = base;
+  } else if (base) {
+    ::DestroyIcon(base);
   }
 
   NOTIFYICONDATAW nid{};
@@ -475,26 +500,55 @@ void FlutterWindow::AddTrayIcon() {
   nid.uID = kTrayIconId;
   nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
   nid.uCallbackMessage = kTrayIconCallbackMessage;
-  nid.hIcon = tray_icon_;
-  const wchar_t* tip = is_dev_ ? L"chori DEV" : L"chori";
-  if (kill_switch_locked_) {
-    tip = is_dev_ ? L"chori DEV - Kill Switch Locked"
-                  : L"chori - Kill Switch Locked";
-  } else if (connected_) {
-    tip = is_dev_ ? L"chori DEV - Tunnel Active" : L"chori - Tunnel Active";
-  }
-  wcscpy_s(nid.szTip, tip);
+  nid.hIcon = icon;
+  wcsncpy_s(nid.szTip, tooltip_.empty() ? AppName().c_str() : tooltip_.c_str(),
+            _TRUNCATE);
+  const bool sent = ::Shell_NotifyIconW(action, &nid) != FALSE;
 
-  if (::Shell_NotifyIconW(NIM_ADD, &nid)) {
-    tray_added_ = true;
-  } else {
-    tray_added_ = ::Shell_NotifyIconW(NIM_MODIFY, &nid) != FALSE;
+  if (tray_icon_) {
+    ::DestroyIcon(tray_icon_);
+  }
+  tray_icon_ = icon;
+  return sent;
+}
+
+void FlutterWindow::UpdateTaskbarBadge() {
+  HWND hwnd = GetHandle();
+  if (!hwnd || !taskbar_) {
+    return;
+  }
+  HICON icon =
+      CreateBadgeOverlayIcon(::GetSystemMetrics(SM_CXSMICON), badge_);
+  taskbar_->SetOverlayIcon(hwnd, icon, StatusBadgeLabel(badge_));
+  if (icon) {
+    ::DestroyIcon(icon);  // The taskbar keeps its own copy.
   }
 }
 
-void FlutterWindow::UpdateTrayTooltip() {
+void FlutterWindow::SetBadge(StatusBadge badge) {
+  if (badge_ == badge) {
+    return;
+  }
+  badge_ = badge;
+  if (tray_added_) {
+    SendTrayIcon(NIM_MODIFY);
+  }
+  UpdateTaskbarBadge();
+}
+
+// The taskbar button shows the window title on hover, the tray its tooltip.
+void FlutterWindow::SetHoverText(const std::wstring& title,
+                                 const std::wstring& tooltip) {
   HWND hwnd = GetHandle();
-  if (!hwnd || !tray_added_) {
+  if (!hwnd) {
+    return;
+  }
+  ::SetWindowTextW(hwnd, title.empty() ? AppName().c_str() : title.c_str());
+  if (tooltip_ == tooltip) {
+    return;
+  }
+  tooltip_ = tooltip;
+  if (!tray_added_) {
     return;
   }
   NOTIFYICONDATAW nid{};
@@ -502,14 +556,8 @@ void FlutterWindow::UpdateTrayTooltip() {
   nid.hWnd = hwnd;
   nid.uID = kTrayIconId;
   nid.uFlags = NIF_TIP;
-  const wchar_t* tip = is_dev_ ? L"chori DEV" : L"chori";
-  if (kill_switch_locked_) {
-    tip = is_dev_ ? L"chori DEV - Kill Switch Locked"
-                  : L"chori - Kill Switch Locked";
-  } else if (connected_) {
-    tip = is_dev_ ? L"chori DEV - Tunnel Active" : L"chori - Tunnel Active";
-  }
-  wcscpy_s(nid.szTip, tip);
+  wcsncpy_s(nid.szTip, tooltip_.empty() ? AppName().c_str() : tooltip_.c_str(),
+            _TRUNCATE);
   ::Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
@@ -834,6 +882,20 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     AddTrayIcon();
     return 0;
   }
+  if (taskbar_button_created_msg_ != 0 &&
+      message == taskbar_button_created_msg_) {
+    // Sent each time the button appears, which drops any earlier badge.
+    if (!taskbar_ &&
+        SUCCEEDED(::CoCreateInstance(CLSID_TaskbarList, nullptr,
+                                     CLSCTX_INPROC_SERVER,
+                                     IID_PPV_ARGS(&taskbar_))) &&
+        FAILED(taskbar_->HrInit())) {
+      taskbar_->Release();
+      taskbar_ = nullptr;
+    }
+    UpdateTaskbarBadge();
+    return 0;
+  }
   if (activate_instance_msg_ != 0 && message == activate_instance_msg_) {
     RestoreFromTray();
     return 0;
@@ -953,7 +1015,6 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         if (result == TrayPromotion::kPromoted && tray_added_) {
           RemoveTrayIcon();
           AddTrayIcon();
-          UpdateTrayTooltip();
         }
         return 0;
       }

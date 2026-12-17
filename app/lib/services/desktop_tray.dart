@@ -5,6 +5,10 @@ import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 
+/// The status dot on the taskbar button and tray icon. Names match
+/// `StatusBadgeFromName` in the Windows runner.
+enum TrayBadge { off, finding, vpn, proxy, blocked }
+
 /// Bridges the Windows system tray icon, context menu, and close-button
 /// behavior with the Flutter UI via a MethodChannel.
 class DesktopTrayService {
@@ -29,6 +33,8 @@ class DesktopTrayService {
   bool? _lastConnected;
   bool? _lastKillSwitchLocked;
   bool? _lastIsDev;
+  TrayBadge? _lastBadge;
+  String? _lastHoverText;
 
   void setHandlers({
     void Function(TunnelMode mode)? onTunnelModeSelected,
@@ -57,6 +63,7 @@ class DesktopTrayService {
     required bool connected,
     bool killSwitchLocked = false,
     bool isDev = false,
+    TrayBadge badge = TrayBadge.off,
   }) async {
     if (!Platform.isWindows) return;
     final modeWire = tunnelMode.wireValue;
@@ -66,7 +73,8 @@ class DesktopTrayService {
         _lastCloseBehavior == closeWire &&
         _lastConnected == connected &&
         _lastKillSwitchLocked == killSwitchLocked &&
-        _lastIsDev == isDev) {
+        _lastIsDev == isDev &&
+        _lastBadge == badge) {
       return;
     }
     _lastTunnelMode = modeWire;
@@ -75,6 +83,7 @@ class DesktopTrayService {
     _lastConnected = connected;
     _lastKillSwitchLocked = killSwitchLocked;
     _lastIsDev = isDev;
+    _lastBadge = badge;
     try {
       await _channel.invokeMethod<void>('syncState', {
         'tunnelMode': modeWire,
@@ -83,9 +92,29 @@ class DesktopTrayService {
         'connected': connected,
         'killSwitchLocked': killSwitchLocked,
         'isDev': isDev,
+        'badge': badge.name,
       });
     } on MissingPluginException {
       // Expected in unit/widget tests or environments without the Windows runner.
+    } catch (_) {}
+  }
+
+  /// Sets what hovering shows: [title] on the taskbar button, [tooltip] on the
+  /// tray icon. Kept apart from [syncState] because speeds change every second.
+  Future<void> setHoverText({
+    required String title,
+    required String tooltip,
+  }) async {
+    if (!Platform.isWindows) return;
+    final text = '$title\n$tooltip';
+    if (_lastHoverText == text) return;
+    _lastHoverText = text;
+    try {
+      await _channel.invokeMethod<void>('setHoverText', {
+        'title': title,
+        'tooltip': tooltip,
+      });
+    } on MissingPluginException {
     } catch (_) {}
   }
 
@@ -97,6 +126,8 @@ class DesktopTrayService {
     _lastConnected = null;
     _lastKillSwitchLocked = null;
     _lastIsDev = null;
+    _lastBadge = null;
+    _lastHoverText = null;
     try {
       await _channel.invokeMethod<void>('removeTrayIcon');
     } on MissingPluginException {
